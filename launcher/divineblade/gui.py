@@ -1,6 +1,7 @@
 """The launcher window (Tkinter: part of the bundled Python, nothing else to ship)."""
 from __future__ import annotations
 
+import os
 import queue
 import subprocess
 import threading
@@ -579,7 +580,7 @@ class App:
 
     def open_folder(self, folder: Path) -> None:
         folder.mkdir(parents=True, exist_ok=True)
-        env = {k: v for k, v in __import__("os").environ.items() if k not in ("LD_LIBRARY_PATH", "PYTHONHOME", "PYTHONPATH")}
+        env = {k: v for k, v in os.environ.items() if k not in ("LD_LIBRARY_PATH", "PYTHONHOME", "PYTHONPATH")}
         try:
             subprocess.Popen(["xdg-open", str(folder)], env=env)
         except OSError:
@@ -596,5 +597,13 @@ class App:
 def main() -> int:
     root = tk.Tk()
     App(root)
+    # CI opens the real window from the AppImage and closes it after a few seconds.
+    selftest = os.environ.get("DIVINEBLADE_GUI_SELFTEST")
+    if selftest:
+        def finish():
+            print("[divineblade] gui selftest ok", flush=True)
+            root.destroy()
+
+        root.after(int(float(selftest) * 1000), finish)
     root.mainloop()
     return 0

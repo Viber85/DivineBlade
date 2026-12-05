@@ -261,6 +261,21 @@ jobs:
           ./DivineBlade-x86_64.AppImage status
           ./DivineBlade-x86_64.AppImage test smoke-null
           xvfb-run -a ./DivineBlade-x86_64.AppImage test system || true
+          # The window itself, the way a double click opens it.
+          DIVINEBLADE_GUI_SELFTEST=4 xvfb-run -a ./DivineBlade-x86_64.AppImage gui | tee gui.log
+          grep -q "gui selftest ok" gui.log
+
+      - name: The AppImage mounted (no extraction), as a file manager starts it
+        run: |
+          sudo apt-get install -y --no-install-recommends libfuse2 || true
+          export DIVINEBLADE_DATA="$RUNNER_TEMP/db-data-mounted"
+          ./DivineBlade-x86_64.AppImage --version
+          DIVINEBLADE_GUI_SELFTEST=4 xvfb-run -a ./DivineBlade-x86_64.AppImage gui | tee gui-mounted.log
+          grep -q "gui selftest ok" gui-mounted.log
+          # No arguments and no terminal: the output goes to the data folder's log.
+          DIVINEBLADE_GUI_SELFTEST=4 setsid xvfb-run -a ./DivineBlade-x86_64.AppImage < /dev/null > /dev/null 2>&1
+          cat "$DIVINEBLADE_DATA/launcher-output.log"
+          grep -q "gui selftest ok" "$DIVINEBLADE_DATA/launcher-output.log"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -309,6 +324,15 @@ jobs:
           app=squashfs-root/AppRun
           $app --version
           $app test smoke-null
+          # The window, with only the X libraries any desktop has.
+          if command -v dnf; then dnf install -y xorg-x11-server-Xvfb xorg-x11-xauth util-linux which
+          elif command -v pacman; then pacman -Sy --noconfirm xorg-server-xvfb xorg-xauth which
+          else apt-get update && apt-get install -y --no-install-recommends xvfb xauth; fi
+          Xvfb :99 -screen 0 1280x800x24 & xvfb=$!
+          sleep 2
+          DISPLAY=:99 DIVINEBLADE_GUI_SELFTEST=4 $app gui | tee gui.log
+          kill $xvfb
+          grep -q "gui selftest ok" gui.log
           $app setup --eboot "$PWD/smoke/smoke.elf" --renderer null --jobs 2
           mkdir -p "$DIVINEBLADE_DATA/work/recomp"
           cp smoke/lift/* "$DIVINEBLADE_DATA/work/recomp/"

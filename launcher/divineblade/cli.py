@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -115,6 +116,56 @@ def cmd_export(settings: Settings, args) -> int:
     return 0
 
 
+def report_crash(text: str) -> Path | None:
+    """A launcher that fails to open its window was usually started from a file manager, where nobody sees
+    stderr: write the error to a file and show it in whatever dialog the desktop has."""
+    target = None
+    try:
+        target = paths.data_dir() / "launcher-crash.log"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+    except OSError:
+        pass
+    message = "DivineBlade could not start.\n\n" + text[-1500:] + (f"\n\nFull error: {target}" if target else "")
+    print(message, file=sys.stderr)
+    try:
+        import tkinter
+        from tkinter import messagebox
+
+        root = tkinter.Tk()
+        root.withdraw()
+        messagebox.showerror("DivineBlade", message)
+        root.destroy()
+        return target
+    except Exception:  # noqa: BLE001 - Tk itself may be what failed
+        pass
+    import shutil
+    import subprocess
+
+    env = {k: v for k, v in os.environ.items() if k not in ("LD_LIBRARY_PATH", "PYTHONHOME", "PYTHONPATH")}
+    for cmd in (["kdialog", "--error", message], ["zenity", "--error", "--no-markup", "--text", message],
+                ["notify-send", "DivineBlade could not start", str(target or "")]):
+        if shutil.which(cmd[0]):
+            try:
+                subprocess.run(cmd, env=env, timeout=600)
+                break
+            except (OSError, subprocess.SubprocessError):
+                continue
+    return target
+
+
+def run_gui() -> int:
+    try:
+        from .gui import main as gui_main
+
+        return gui_main()
+    except Exception:  # noqa: BLE001
+        import traceback
+
+        report_crash(traceback.format_exc())
+        return 1
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="divineblade", description="DivineBlade: Heavenly Sword PC port")
     parser.add_argument("--version", action="version", version=__version__)
@@ -146,9 +197,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
 
     if args.command in (None, "gui"):
-        from .gui import main as gui_main
-
-        return gui_main()
+        return run_gui()
     settings = Settings.load()
     handlers = {
         "status": cmd_status, "setup": cmd_setup, "run": cmd_run, "test": cmd_test,
