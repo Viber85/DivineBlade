@@ -29,6 +29,49 @@ LIFT_OPTIONS = {
 }
 
 
+# SPU programs the game keeps as raw code rather than as embedded SPU ELFs, so
+# extract_spu_images.py does not find them. Each is wrapped as an SPU ELF at the
+# local-store address it runs from and lifted with the rest; the runtime finds
+# it by the FNV-1a-64 of these bytes, which is the fingerprint it logs when the
+# program is missing. Facts about the 1.10 EBOOT, no game bytes.
+SPU_RAW_IMAGES = [
+    {
+        # The SPURS policy module of the WWS job manager: AddWorkload(wid=0, pm=0x100b2480, size=11136).
+        # Without it no SPU job runs and the game waits on a black screen.
+        "name": "jobmanager_policy",
+        "vaddr": 0x100B2480,
+        "size": 11136,
+        "ls": 0xA00,
+        "fp": 0x6B514E2ED3D9A6C6,
+    },
+]
+
+
+def fnv1a64(data: bytes) -> int:
+    """runtime/spu/spu_workload.c's spu_workload_fingerprint. Its offset basis is 1469598103934665603
+    (not FNV's standard 14695981039346656037): the value has to be ps3recomp's, not the standard's."""
+    h = 1469598103934665603
+    for byte in data:
+        h = ((h ^ byte) * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+    return h
+
+
+def read_vaddr(path: Path, vaddr: int, size: int) -> bytes:
+    """Bytes of a PPU ELF's loaded image at a guest address, from its file-backed PT_LOAD segments."""
+    with open(path, "rb") as handle:
+        head = handle.read(64)
+        phoff = struct.unpack_from(">Q", head, 32)[0]
+        phentsize, phnum = struct.unpack_from(">HH", head, 54)
+        handle.seek(phoff)
+        table = handle.read(phentsize * phnum)
+        for i in range(phnum):
+            p_type, _flags, p_offset, p_vaddr, _paddr, p_filesz = struct.unpack_from(">IIQQQQ", table, i * phentsize)
+            if p_type == 1 and p_vaddr <= vaddr and vaddr + size <= p_vaddr + p_filesz:
+                handle.seek(p_offset + vaddr - p_vaddr)
+                return handle.read(size)
+    raise GameError(f"0x{vaddr:08X}+{size} is not in the EBOOT's file-backed segments.")
+
+
 class GameError(Exception):
     """A problem with the player's game files, worded for the player."""
 

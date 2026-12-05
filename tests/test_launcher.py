@@ -197,6 +197,34 @@ class StableAppdirTests(Temp):
         (bdir / "CMakeCache.txt").write_text("FOO:BOOL=ON\nCMAKE_HOME_DIRECTORY:INTERNAL=/tmp/.mount_x/app/port\n")
         self.assertEqual(pipeline.cmake_home(bdir), "/tmp/.mount_x/app/port")
 
+
+class RawSpuTests(Temp):
+    def test_read_vaddr_and_fingerprint(self):
+        code = bytes(range(256)) * 4
+        phdrs = [(1, 5, 0x1000, 0x10000, 0x200), (1, 6, 0x1200, 0x10000000, 0x1000)]
+        head = bytearray(64)
+        head[:6] = b"\x7fELF\x02\x02"
+        struct.pack_into(">Q", head, 32, 64)
+        struct.pack_into(">HH", head, 54, 56, len(phdrs))
+        table = b"".join(struct.pack(">IIQQQQQQ", t, f, o, v, v, n, n, 16) for t, f, o, v, n in phdrs)
+        image = bytearray(0x2200)
+        image[:64] = head
+        image[64:64 + len(table)] = table
+        image[0x1680:0x1680 + len(code)] = code
+        path = self.dir / "e.elf"
+        path.write_bytes(image)
+        self.assertEqual(game.read_vaddr(path, 0x10000480, len(code)), code)
+        with self.assertRaises(game.GameError):
+            game.read_vaddr(path, 0x10000F00, 0x400)
+        # ps3recomp's FNV-1a-64 (its own offset basis), as runtime/spu/spu_workload.c computes it.
+        self.assertEqual(game.fnv1a64(b""), 1469598103934665603)
+        self.assertEqual(game.fnv1a64(b"a"), ((1469598103934665603 ^ 0x61) * 1099511628211) & (2**64 - 1))
+
+    def test_missing_policy_module_is_reported(self):
+        report = run.RunReport(log_path=self.dir / "x.log")
+        run.LogWatcher(report)("[cellSpurs] wid=0 PM NOT LIFTED (fp=0x6B514E2ED3D9A6C6 size=11136) -- workload will not run")
+        self.assertEqual(report.spu_misses, {"0x6B514E2ED3D9A6C6": 11136})
+
 class LogWatcherTests(unittest.TestCase):
     def test_milestones_and_fps(self):
         report = run.RunReport(log_path=Path("x"))

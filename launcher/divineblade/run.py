@@ -32,7 +32,7 @@ PROBLEMS = re.compile(
 )
 ROUTE = re.compile(r"^\[rsx_out\] route (\S+)")
 # An SPU program the lift does not cover yet; the runtime dumps it (SPU_DUMP_MISS).
-SPU_MISS = re.compile(r"dispatch MISS fp=(0x[0-9A-Fa-f]+) size=(\d+)")
+SPU_MISS = re.compile(r"(?:dispatch MISS|PM NOT LIFTED \()fp=(0x[0-9A-Fa-f]+) size=(\d+)")
 
 
 @dataclass

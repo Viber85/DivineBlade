@@ -170,12 +170,35 @@ def lift_ppu(job: Job, settings: Settings, force: bool = False) -> Path:
 
 # --- lift-spu ----------------------------------------------------------------
 
+def spu_inputs(elf) -> dict:
+    return {"pipeline": PIPELINE_VERSION, "elf": elf.sha256, "ps3recomp": read_pin()["commit"],
+            "raw": fingerprint(game.SPU_RAW_IMAGES)}
+
+
+def add_raw_spu_images(job: Job, ps3recomp: Path, elf, images: Path) -> None:
+    """The game's raw SPU programs (game.SPU_RAW_IMAGES), wrapped as SPU ELFs beside the extracted ones."""
+    for raw in game.SPU_RAW_IMAGES:
+        data = game.read_vaddr(elf.path, raw["vaddr"], raw["size"])
+        found = game.fnv1a64(data)
+        if found != raw["fp"]:
+            job.log(f"WARNING: {raw['name']} at 0x{raw['vaddr']:08X} has fingerprint 0x{found:016X}, not "
+                    f"0x{raw['fp']:016X}; the runtime would not find it, so it is left out.")
+            continue
+        blob = images / f"{raw['name']}.bin"
+        blob.write_bytes(data)
+        job.run(tool(ps3recomp, "wrap_spu_elf.py") + [
+            blob, "--base", hex(raw["ls"]), "--entry", hex(raw.get("entry", raw["ls"])),
+            "--out", images / f"{raw['name']}.elf"])
+        blob.unlink()
+        job.log(f"Raw SPU program {raw['name']}: {raw['size']} bytes at LS 0x{raw['ls']:X}")
+
+
 def lift_spu(job: Job, settings: Settings, force: bool = False) -> Path:
     ps3recomp = ensure_ps3recomp(job)
     elf = checked_elf(settings, job)
     out = paths.work_dir() / "spu"
     st = stamp("lift-spu")
-    inputs = {"pipeline": PIPELINE_VERSION, "elf": elf.sha256, "ps3recomp": read_pin()["commit"]}
+    inputs = spu_inputs(elf)
     if not force and st.matches(inputs) and out.exists():
         job.log("Lift SPU: unchanged, skipping.")
         return out
@@ -186,9 +209,12 @@ def lift_spu(job: Job, settings: Settings, force: bool = False) -> Path:
         shutil.rmtree(d, ignore_errors=True)
         d.mkdir(parents=True)
     job.progress(0.1, "Extracting SPU programs from the EBOOT")
-    job.run(tool(ps3recomp, "extract_spu_images.py") + [elf.path, "--output", images])
+    # It exits 1 when the EBOOT embeds no SPU ELF; the raw programs below may still be there.
+    job.run(tool(ps3recomp, "extract_spu_images.py") + [elf.path, "--output", images], check=False)
+    job.log(f"Embedded SPU ELFs found: {len(list(images.glob('*.elf')))}")
+    add_raw_spu_images(job, ps3recomp, elf, images)
     count = len(list(images.glob("*.elf")))
-    job.log(f"SPU programs found: {count}")
+    job.log(f"SPU programs to lift: {count}")
     if count:
         job.progress(0.3, f"Translating {count} SPU programs (spu_lifter)")
         job.run(tool(ps3recomp, "build_spu_workloads.py") + [
@@ -329,7 +355,7 @@ def status(settings: Settings) -> dict[str, str]:
         elf = None
     checks = [
         ("lift-ppu", (lambda: lift_inputs(settings, elf)) if elf else None, paths.work_dir() / "recomp" / "ppu_recomp.h"),
-        ("lift-spu", (lambda: {"pipeline": PIPELINE_VERSION, "elf": elf.sha256, "ps3recomp": read_pin()["commit"]}) if elf else None, paths.work_dir() / "spu"),
+        ("lift-spu", (lambda: spu_inputs(elf)) if elf else None, paths.work_dir() / "spu"),
         ("build", lambda: build_inputs(settings), executable()),
     ]
     for name, inputs_fn, output in checks:
