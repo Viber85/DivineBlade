@@ -161,6 +161,16 @@ class App:
         self.game_info = ttk.Label(c, text="", style="Card.TLabel")
         self.game_info.pack(anchor="w")
 
+        c = self.card(page, f"Instalirani update 1.10 (RPCS3: dev_hdd0/game/{game.TITLE_ID})")
+        self.update_var = tk.StringVar(value=self.settings.update_dir)
+        row = ttk.Frame(c, style="Card.TFrame")
+        row.pack(fill="x", pady=6)
+        ttk.Entry(row, textvariable=self.update_var).pack(side="left", fill="x", expand=True)
+        ttk.Button(row, text="Pronađi", command=self.find_update).pack(side="left", padx=6)
+        ttk.Button(row, text="Odaberi…", command=self.pick_update).pack(side="left")
+        self.update_info = ttk.Label(c, text="", style="Card.TLabel", wraplength=900, justify="left")
+        self.update_info.pack(anchor="w")
+
         c = self.card(page, "Dekriptirani EBOOT.ELF (verzija 1.10)")
         self.elf_var = tk.StringVar(value=self.settings.eboot_elf)
         row = ttk.Frame(c, style="Card.TFrame")
@@ -443,8 +453,35 @@ class App:
             self.elf_var.set(chosen)
             self.save_game()
 
+    def find_update(self) -> None:
+        found = game.find_update_dirs()
+        if not found:
+            messagebox.showinfo("DivineBlade", f"Nije pronađen instalirani update {game.TITLE_ID} u RPCS3 mapama. "
+                                               "Odaberi ga ručno.")
+            return
+        self.update_var.set(str(found[0]))
+        self.save_game()
+
+    def pick_update(self) -> None:
+        chosen = filedialog.askdirectory(title=f"Mapa {game.TITLE_ID} (s USRDIR) iz RPCS3 dev_hdd0/game")
+        if chosen:
+            self.update_var.set(chosen)
+            self.save_game()
+
     def save_game(self) -> None:
         try:
+            if self.update_var.get():
+                update = Path(self.update_var.get())
+                update = update.parent if update.name == "USRDIR" else update
+                sfo = game.check_update_dir(update)
+                self.settings.update_dir = str(update)
+                self.update_var.set(str(update))
+                self.update_info.configure(text=f"Update verzija {sfo.get('APP_VER', '?')}", foreground=OK_FG)
+                eboot = game.find_decrypted_eboot(update)
+                if eboot and not self.elf_var.get():
+                    self.elf_var.set(str(eboot))
+            else:
+                self.settings.update_dir = ""
             if self.game_var.get():
                 root = game.find_game_root(Path(self.game_var.get()))
                 sfo = game.check_game_root(root)

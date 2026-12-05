@@ -89,6 +89,33 @@ class GameTests(Temp):
                 game.inspect_elf(self.dir / name)
 
 
+class UpdateDirTests(Temp):
+    def test_update_and_hdd0(self):
+        update = self.dir / "rpcs3" / "dev_hdd0" / "game" / "BCES00078"
+        (update / "USRDIR").mkdir(parents=True)
+        (update / "PARAM.SFO").write_bytes(make_sfo({"TITLE_ID": "BCES00078", "APP_VER": "01.10"}))
+        self.assertEqual(game.check_update_dir(update / "USRDIR")["APP_VER"], "01.10")
+        self.assertIsNone(game.find_decrypted_eboot(update))
+        (update / "USRDIR" / "EBOOT.elf").write_bytes(make_elf())
+        self.assertEqual(game.find_decrypted_eboot(update).name, "EBOOT.elf")
+        with mock.patch.object(Path, "home", return_value=self.dir / "home"):
+            (self.dir / "home" / ".config").mkdir(parents=True)
+            (self.dir / "home" / ".config" / "rpcs3").symlink_to(self.dir / "rpcs3")
+            self.assertEqual(game.find_update_dirs(), [self.dir / "home" / ".config" / "rpcs3" / "dev_hdd0" / "game" / "BCES00078"])
+        hdd0 = run.prepare_hdd0(settings.Settings(update_dir=str(update)))
+        self.assertTrue((hdd0 / "game" / "BCES00078" / "USRDIR" / "EBOOT.elf").exists())
+        self.assertTrue((hdd0 / "home" / "00000001" / "savedata").is_dir())
+        other = self.dir / "other"
+        (other / "USRDIR").mkdir(parents=True)
+        run.prepare_hdd0(settings.Settings(update_dir=str(other)))
+        self.assertEqual(Path(os.readlink(hdd0 / "game" / "BCES00078")), other)
+        env = run.game_env(settings.Settings(game_root="/g", update_dir=str(other), extra_env="RSX_W=999"))
+        self.assertEqual(env["PS3_VFS_ROOT"], "/g")
+        self.assertEqual(env["PS3_HDD0_ROOT"], str(hdd0))
+        self.assertEqual(env["RSX_W"], "999")
+        self.assertEqual(env["DIVINEBLADE_STATS"], "1")
+
+
 class StampTests(Temp):
     def test_roundtrip(self):
         st = jobs.Stamp(self.dir / "s" / "x.json")

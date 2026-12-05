@@ -22,6 +22,7 @@ def cmd_status(settings: Settings, args) -> int:
     print(f"ps3recomp:   {pipeline.read_pin()['commit'][:12]} ({paths.ps3recomp_dir()})")
     print(f"Runtime:     {paths.runtime_build_dir() or 'gradi se iz izvora'}")
     print(f"Igra:        {settings.game_root or '-'}")
+    print(f"Update:      {settings.update_dir or '-'}")
     print(f"EBOOT.ELF:   {settings.eboot_elf or '-'}")
     for step, state in pipeline.status(settings).items():
         print(f"  {step:9s} {state}")
@@ -34,6 +35,19 @@ def cmd_setup(settings: Settings, args) -> int:
         sfo = game.check_game_root(root)
         settings.game_root = str(root)
         print(f"Igra: {sfo.get('TITLE', '?')} {sfo.get('TITLE_ID')} {sfo.get('APP_VER', '')} u {root}")
+    if args.update:
+        update = Path(args.update).expanduser()
+        sfo = game.check_update_dir(update)
+        settings.update_dir = str(update.parent if update.name == "USRDIR" else update)
+        print(f"Update: {sfo.get('APP_VER', '?')} u {settings.update_dir}")
+        found = game.find_decrypted_eboot(Path(settings.update_dir))
+        if found and not args.eboot:
+            args.eboot = str(found)
+    elif not settings.update_dir:
+        for candidate in game.find_update_dirs():
+            settings.update_dir = str(candidate)
+            print(f"Update pronađen: {candidate}")
+            break
     if args.eboot:
         info = game.inspect_elf(Path(args.eboot).expanduser())
         settings.eboot_elf = str(info.path.resolve())
@@ -110,6 +124,7 @@ def main(argv=None) -> int:
     p = sub.add_parser("setup", help="odaberi datoteke igre i postavke")
     p.add_argument("--game", help="mapa igre (s PS3_GAME)")
     p.add_argument("--eboot", help="dekriptirani EBOOT.ELF")
+    p.add_argument("--update", help="instalirani update 1.10 (RPCS3 dev_hdd0/game/BCES00078)")
     p.add_argument("--renderer", choices=list(RENDERERS))
     p.add_argument("--resolution")
     p.add_argument("--jobs", type=int)

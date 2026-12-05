@@ -116,3 +116,42 @@ def cpu_flags() -> set[str]:
     except OSError:
         pass
     return set()
+
+
+def rpcs3_hdd0_candidates() -> list[Path]:
+    home = Path.home()
+    return [
+        home / ".config" / "rpcs3" / "dev_hdd0",
+        home / ".var" / "app" / "net.rpcs3.RPCS3" / "config" / "rpcs3" / "dev_hdd0",
+        home / ".local" / "share" / "rpcs3" / "dev_hdd0",
+    ]
+
+
+def find_update_dirs() -> list[Path]:
+    """Installed update folders (dev_hdd0/game/BCES00078) in the usual RPCS3 locations."""
+    found = []
+    for hdd0 in rpcs3_hdd0_candidates():
+        candidate = hdd0 / "game" / TITLE_ID
+        if (candidate / "USRDIR").is_dir():
+            found.append(candidate)
+    return found
+
+
+def check_update_dir(path: Path) -> dict:
+    """The update folder (…/game/BCES00078): its PARAM.SFO if it has one."""
+    path = Path(path)
+    if path.name == "USRDIR":
+        path = path.parent
+    if not (path / "USRDIR").is_dir():
+        raise GameError(f"U {path} nema USRDIR. Odaberi mapu {TITLE_ID} iz RPCS3 dev_hdd0/game.")
+    sfo_path = path / "PARAM.SFO"
+    return read_param_sfo(sfo_path) if sfo_path.is_file() else {}
+
+
+def find_decrypted_eboot(update_dir: Path) -> Path | None:
+    """RPCS3 writes the decrypted EBOOT next to the encrypted one, as EBOOT.elf."""
+    usrdir = Path(update_dir) / "USRDIR"
+    for name in ("EBOOT.elf", "EBOOT.ELF"):
+        if (usrdir / name).is_file():
+            return usrdir / name
+    return None

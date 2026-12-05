@@ -20,6 +20,7 @@ CHANNELS = {"stable": "Stabilna izdanja", "prerelease": "Testna izdanja (pre-rel
 class Settings:
     game_root: str = ""
     eboot_elf: str = ""
+    update_dir: str = ""  # the installed 1.10 update: …/dev_hdd0/game/BCES00078
     renderer: str = "vulkan"
     resolution: str = "1280x800"
     fullscreen: bool = True

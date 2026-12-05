@@ -127,6 +127,7 @@ def game_env(settings: Settings, renderer: str | None = None, stats: bool = True
     })
     if settings.game_root:
         env["PS3_VFS_ROOT"] = settings.game_root
+    env["PS3_HDD0_ROOT"] = str(prepare_hdd0(settings))
     libdir = paths.runtime_lib_dir()
     if libdir:
         env["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, [str(libdir), env.get("LD_LIBRARY_PATH", "")]))
@@ -136,6 +137,21 @@ def game_env(settings: Settings, renderer: str | None = None, stats: bool = True
     env.update(settings.extra_env_dict())
     (paths.data_dir() / "state").mkdir(parents=True, exist_ok=True)
     return env
+
+
+def prepare_hdd0(settings: Settings) -> Path:
+    """DivineBlade's own /dev_hdd0: saves and system data live here, and
+    game/BCES00078 links to the installed 1.10 update the player chose."""
+    hdd0 = paths.data_dir() / "hdd0"
+    (hdd0 / "game").mkdir(parents=True, exist_ok=True)
+    (hdd0 / "home" / "00000001" / "savedata").mkdir(parents=True, exist_ok=True)
+    link = hdd0 / "game" / game.TITLE_ID
+    want = Path(settings.update_dir) if settings.update_dir else None
+    if link.is_symlink() and (not want or Path(os.readlink(link)) != want):
+        link.unlink()
+    if want and want.is_dir() and not link.exists():
+        link.symlink_to(want, target_is_directory=True)
+    return hdd0
 
 
 def new_run_dir(kind: str) -> Path:
