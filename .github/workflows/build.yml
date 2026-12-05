@@ -8,13 +8,20 @@ name: Build
 #   portable       the AppImage on other distributions, in clean containers with no compiler or dev packages:
 #                  its own toolchain builds the port against the smoke title and the result boots. This is what
 #                  a player's machine does with the real game.
-#   release        on a v* tag: the AppImage and its .sha256 as a GitHub release (what the launcher updates from).
+#   release        on a v* tag, or when started by hand (Actions > Build > Run workflow, "release" ticked):
+#                  the AppImage and its .sha256 as the GitHub release v<VERSION> (what the launcher updates from).
+#                  Started by hand, the release creates its tag on the commit that was built.
 on:
   push:
     branches: ["**"]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      release:
+        description: "Objavi izdanje v<VERSION> (tag se napravi sam)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -310,7 +317,7 @@ jobs:
           grep -q "\[smoke\] PASS" "$DIVINEBLADE_DATA"/runs/*-play/game.log
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release)
     needs: [tests, appimage, portable]
     runs-on: ubuntu-24.04
     permissions:
@@ -324,11 +331,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="${GITHUB_REF_NAME}"
-          [ "v$(cat VERSION)" = "$tag" ] || { echo "::error::VERSION ($(cat VERSION)) does not match $tag"; exit 1; }
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag="${GITHUB_REF_NAME}"
+            [ "v$(cat VERSION)" = "$tag" ] || { echo "::error::VERSION ($(cat VERSION)) does not match $tag"; exit 1; }
+          else
+            tag="v$(cat VERSION)"
+            if gh release view "$tag" >/dev/null 2>&1; then
+              echo "::error::Release $tag already exists: raise VERSION first"; exit 1
+            fi
+          fi
           pre=""
           case "$tag" in *-*) pre="--prerelease";; esac
           notes="docs/releases/${tag}.md"
           [ -f "$notes" ] && notes_arg=(--notes-file "$notes") || notes_arg=(--generate-notes)
           gh release create "$tag" DivineBlade-x86_64.AppImage DivineBlade-x86_64.AppImage.sha256 \
-            --title "DivineBlade ${tag#v}" $pre "${notes_arg[@]}"
+            --target "$GITHUB_SHA" --title "DivineBlade ${tag#v}" $pre "${notes_arg[@]}"

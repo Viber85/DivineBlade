@@ -78,3 +78,11 @@ Za lokalni build bez AppImagea: `DIVINEBLADE_PS3RECOMP` neka pokazuje na ps3reco
 ## Pravno
 
 DivineBlade nije povezan sa Sonyjem ni Ninja Theoryjem. Za igranje trebaš vlastitu, legalno nabavljenu kopiju igre. Ne dijeli lift ni build: sadrže kod preveden iz igre. Licence: [LICENSE](LICENSE) (MIT) i [NOTICE.md](NOTICE.md) za sve što AppImage nosi.
+
+## Novo izdanje
+
+1. Povećaj broj u `VERSION` i dodaj bilješke u `docs/releases/v<VERSION>.md`.
+2. Na GitHubu: **Actions → Build → Run workflow**, grana `main`, označi **release** i pokreni.
+   CI izgradi i testira AppImage, napravi tag `v<VERSION>` i objavi izdanje. Launcher ga vidi kao novu verziju.
+
+(Gurnuti tag `v*` radi isto.)
