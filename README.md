@@ -2,43 +2,43 @@
 
 *Heavenly Sword (PS3) as a native Linux program, built by static recompilation on your own machine from your own copy of the game.*
 
-DivineBlade je PC port igre **Heavenly Sword** (BCES00078, verzija 1.10), napravljen statičkom rekompilacijom. PS3 kod igre prevodi se u C++ i kompajlira u običan Linux program. To nije emulator. Repozitorij ne sadrži nijedan dio igre: sve što nastaje iz igre (lift, build) radi se na tvom računalu i tamo ostaje.
+DivineBlade is a PC port of **Heavenly Sword** (BCES00078, version 1.10) made by static recompilation. The game's PS3 code is translated to C++ and compiled into an ordinary Linux program; it is not an emulator. This repository contains no part of the game: everything derived from the game (the lift and the build) is produced on your machine and stays there.
 
-> **Stanje: rana faza.** Lanac lift → build → pokretanje radi i testiran je u CI-ju na sintetičkom PS3 programu, s novim Vulkan rendererom. Je li sama igra igriva još nije potvrđeno. Prvi koraci su boot i ispravljanje onoga gdje igra zapne.
+> **Status: early.** The lift → build → run chain works and is tested in CI on a synthetic PS3 program, with the new Vulkan renderer. Whether the game itself is playable is not confirmed yet. The first goals are booting it and fixing wherever it stops.
 
-## Što treba
+## Requirements
 
-- Linux x86-64 s glibc 2.35 ili novijim (Bazzite, SteamOS, Fedora 37+, Ubuntu 22.04+, Arch…)
-- Vulkan 1.3 driver (Mesa RADV/ANV ili NVIDIA)
-- 16 GB RAM-a (može i 12) i oko 25 GB slobodnog prostora
-- Tvoja kopija igre: mapa `PS3_GAME` i **dekriptirani EBOOT.ELF iz update-a 1.10** (RPCS3: *Utilities > Decrypt PS3 Binaries*)
+- x86-64 Linux with glibc 2.35 or newer (Bazzite, SteamOS, Fedora 37+, Ubuntu 22.04+, Arch, …)
+- A Vulkan 1.3 driver (Mesa RADV/ANV or NVIDIA)
+- 16 GB of RAM (12 GB works) and about 25 GB of free space
+- Your copy of the game: the folder with `PS3_GAME`, the installed 1.10 update (RPCS3 `dev_hdd0/game/BCES00078`) and its **decrypted EBOOT.ELF** (RPCS3: *Utilities > Decrypt PS3 Binaries*)
 
-Kompajler, Python ni razvojni paketi nisu potrebni: sve je u AppImageu.
+No compiler, Python or development packages are needed: the AppImage carries everything.
 
-## Instalacija i prvo pokretanje
+## Install and first run
 
-1. S [Releases](https://github.com/Viber85/DivineBlade/releases) preuzmi `DivineBlade-x86_64.AppImage`, označi ga izvršnim i pokreni.
-2. Kartica **Igra**: odaberi mapu igre i dekriptirani `EBOOT.ELF`.
-3. **Početna → Pripremi igru**. Lift i build se rade jednom; na MSI Clawu očekuj otprilike 20 do 60 minuta.
-4. **Igraj**.
+1. Download `DivineBlade-x86_64.AppImage` from [Releases](https://github.com/Viber85/DivineBlade/releases), make it executable and run it.
+2. **Game** tab: choose the game folder and the update folder. A decrypted `EBOOT.elf` next to the update is picked up automatically; otherwise choose it.
+3. **Home → Prepare game**. The lift and build run once; on an MSI Claw expect roughly 20 to 60 minutes.
+4. **Play**.
 
 ## Launcher
 
-| Kartica | Što radi |
+| Tab | What it does |
 |---|---|
-| Početna | Stanje svakog koraka, gumbi *Pripremi igru* i *Igraj*, fps uživo |
-| Igra | Odabir i provjera datoteka igre (TITLE_ID, verzija, SHA-256 EBOOT-a) |
-| Build | Lift PPU, Lift SPU i Build zasebno ili redom; broj poslova prema RAM-u, razina optimizacije, backtrace |
-| Pokreni | Renderer (Vulkan / Legacy / Null), rezolucija, cijeli zaslon, dodatne varijable okruženja |
-| Testovi | Provjera sustava, smoke testovi runtimea (null i Vulkan), boot test igre s fazama boota i fps-om, usporedba renderera, izvoz dijagnostike u zip |
-| Ažuriranje | Provjera novih izdanja (stabilna ili testna), instalacija uz provjeru SHA-256, vraćanje na prethodnu verziju |
+| Home | State of every step, *Prepare game* and *Play*, live fps |
+| Game | Choosing and checking the game files (TITLE_ID, version, SHA-256 of the EBOOT), the 1.10 update folder |
+| Build | Lift PPU, lift SPU and build, separately or in order; job count from available RAM, optimization level, backtraces |
+| Run | Renderer (Vulkan / Legacy / Null), resolution, fullscreen, extra environment variables |
+| Tests | System check, runtime smoke tests (null and Vulkan), game boot test with boot stages, fps and unlifted SPU programs, renderer comparison, diagnostics export to a zip |
+| Update | Checking for new releases (stable or pre-release), installing with SHA-256 verification, rolling back to the previous version |
 
-Svaki korak pamti s kojim je ulazima uspio: EBOOT, pinani runtime, opcije liftera i kod porta. Nakon ažuriranja ponavljaju se samo koraci čiji su se ulazi promijenili.
+Every step remembers the inputs it succeeded with: the EBOOT, the pinned runtime, the lifter options and the port's code. After an update only the steps whose inputs changed run again.
 
-Sve radi i iz naredbenog retka:
+Everything also works from the command line:
 
 ```bash
-./DivineBlade-x86_64.AppImage setup --game ~/Games/HeavenlySword --eboot ~/Games/EBOOT.ELF
+./DivineBlade-x86_64.AppImage setup --game ~/Games/HeavenlySword --update ~/.config/rpcs3/dev_hdd0/game/BCES00078
 ```
 
 ```bash
@@ -53,17 +53,23 @@ Sve radi i iz naredbenog retka:
 ./DivineBlade-x86_64.AppImage update
 ```
 
-Podaci su u `~/.local/share/DivineBlade`: `work/` (lift i build, iz tvoje igre, nikad ih ne dijeli), `runs/` (logovi pokretanja) i `diagnostics/` (zipovi za prijavu problema; sadrže samo logove).
+Data lives in `~/.local/share/DivineBlade`:
 
-## Kako je napravljeno
+- `work/`: the lift and build, derived from your game; never share them
+- `runs/`: logs of every run
+- `hdd0/`: the game's `/dev_hdd0`, with saves
+- `spu_misses/`: SPU programs the lift does not cover yet, saved for the next lift; also game code, never share them
+- `diagnostics/`: zips for reporting problems; they contain logs only
 
-- **Runtime:** [ps3recomp](https://github.com/JonathanDC64/ps3recomp) (fork JonathanDC64, MIT), pinan na točan commit u [`ps3recomp.pin`](ps3recomp.pin). Ne mijenjamo ga patchevima. Kod specifičan za igru je u [`port/`](port/).
-- **Renderer:** novi portabilni renderer ps3recompa, s Vulkan backendom kao zadanim. Stari renderer na vkd3d ostaje samo kao rezerva.
-- **Model izgradnje** preuzet je iz [Soulbrandta](https://github.com/JonathanDC64/Soulbrandt) (Demon's Souls na istom runtimeu): CI gradi runtime pinanim LLVM-om na najstarijem podržanom glibc-u, a na tvom računalu isti kompajler prevodi samo kod igre.
+## How it is built
 
-Detalji: [docs/architecture.md](docs/architecture.md).
+- **Runtime:** [ps3recomp](https://github.com/JonathanDC64/ps3recomp) (JonathanDC64's fork, MIT), pinned to an exact commit in [`ps3recomp.pin`](ps3recomp.pin) and never patched. Game-specific code is in [`port/`](port/).
+- **Renderer:** ps3recomp's new portable renderer with the Vulkan backend by default. The old vkd3d-based renderer stays only as a fallback.
+- **Build model**, taken from [Soulbrandt](https://github.com/JonathanDC64/Soulbrandt) (Demon's Souls on the same runtime): CI builds the runtime with a pinned LLVM on the oldest supported glibc, and on your machine the same compiler builds only the game's code.
 
-## Razvoj
+Details: [docs/architecture.md](docs/architecture.md).
+
+## Development
 
 ```bash
 git clone https://github.com/Viber85/DivineBlade && cd DivineBlade
@@ -73,16 +79,16 @@ git clone https://github.com/Viber85/DivineBlade && cd DivineBlade
 PYTHONPATH=launcher python3 -m unittest discover -s tests
 ```
 
-Za lokalni build bez AppImagea: `DIVINEBLADE_PS3RECOMP` neka pokazuje na ps3recomp checkout, a `DIVINEBLADE_RUNTIME` na izgrađeni runtime (ili ostavi prazno da se runtime gradi iz izvora). Zatim pokreni `PYTHONPATH=launcher python3 -m divineblade`.
+For a local build without the AppImage, point `DIVINEBLADE_PS3RECOMP` at a ps3recomp checkout and `DIVINEBLADE_RUNTIME` at a built runtime (or leave it unset to build the runtime from source). Then run `PYTHONPATH=launcher python3 -m divineblade`.
 
-## Pravno
+## Releasing
 
-DivineBlade nije povezan sa Sonyjem ni Ninja Theoryjem. Za igranje trebaš vlastitu, legalno nabavljenu kopiju igre. Ne dijeli lift ni build: sadrže kod preveden iz igre. Licence: [LICENSE](LICENSE) (MIT) i [NOTICE.md](NOTICE.md) za sve što AppImage nosi.
+1. Raise the number in `VERSION` and add notes in `docs/releases/v<VERSION>.md`.
+2. On GitHub: **Actions → Build → Run workflow**, branch `main`, tick **release** and run it.
+   CI builds and tests the AppImage, creates the tag `v<VERSION>` and publishes the release; the launcher sees it as a new version.
 
-## Novo izdanje
+Pushing a `v*` tag does the same.
 
-1. Povećaj broj u `VERSION` i dodaj bilješke u `docs/releases/v<VERSION>.md`.
-2. Na GitHubu: **Actions → Build → Run workflow**, grana `main`, označi **release** i pokreni.
-   CI izgradi i testira AppImage, napravi tag `v<VERSION>` i objavi izdanje. Launcher ga vidi kao novu verziju.
+## Legal
 
-(Gurnuti tag `v*` radi isto.)
+DivineBlade is not affiliated with Sony or Ninja Theory. You need your own legally obtained copy of the game to play. Do not share the lift or the build: they contain code translated from the game. Licences: [LICENSE](LICENSE) (MIT) and [NOTICE.md](NOTICE.md) for everything the AppImage carries.

@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       release:
-        description: "Objavi izdanje v<VERSION> (tag se napravi sam)"
+        description: "Publish release v<VERSION> (the tag is created automatically)"
         type: boolean
         default: false
 
