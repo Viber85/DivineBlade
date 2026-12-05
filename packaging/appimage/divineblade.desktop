@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=DivineBlade
+Comment=Heavenly Sword PC port launcher
+Exec=AppRun
+Icon=divineblade
+Categories=Game;
+Terminal=false

@@ -1,0 +1,13 @@
+#!/bin/bash
+# DivineBlade AppImage entry point: the bundled Python runs the launcher.
+# Nothing here changes the environment the game or the system's tools see,
+# except PATH for the bundled cmake/ninja (the launcher strips its own Python
+# variables before starting the game).
+HERE="$(dirname "$(readlink -f "${0}")")"
+export APPDIR="${APPDIR:-$HERE}"
+export PATH="$APPDIR/python/bin:$APPDIR/toolchain/llvm/bin:$PATH"
+export PYTHONNOUSERSITE=1
+export PYTHONPATH="$APPDIR/app/launcher"
+export TCL_LIBRARY="$(ls -d "$APPDIR"/python/lib/tcl8* 2>/dev/null | head -n1)"
+export TK_LIBRARY="$(ls -d "$APPDIR"/python/lib/tk8* 2>/dev/null | head -n1)"
+exec "$APPDIR/python/bin/python3" -m divineblade "$@"

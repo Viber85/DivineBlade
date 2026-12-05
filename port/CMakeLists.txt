@@ -1,0 +1,165 @@
+cmake_minimum_required(VERSION 3.20)
+# DivineBlade: the Heavenly Sword (BCES00078 01.10) port, built against the
+# pinned ps3recomp (../ps3recomp.pin). This file builds the game executable
+# from three inputs:
+#
+#   PS3RECOMP_DIR        the ps3recomp checkout at the pinned commit
+#   RECOMP_DIR           the PPU lift of the player's own EBOOT.ELF
+#   SPU_DIR              the SPU lift and its workload registration (optional)
+#
+# and the runtime library, either prebuilt (PS3RECOMP_BUILD_DIR, as the
+# AppImage ships it) or built here from PS3RECOMP_DIR (a developer checkout).
+# Nothing game-derived is ever in this repository: RECOMP_DIR and SPU_DIR are
+# produced on the player's machine by the launcher (launcher/divineblade).
+project(DivineBlade LANGUAGES C CXX)
+
+set(CMAKE_C_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+set(PS3RECOMP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../ps3recomp" CACHE PATH "ps3recomp checkout (the pinned commit)")
+set(RECOMP_DIR    "${CMAKE_CURRENT_SOURCE_DIR}/../work/recomp" CACHE PATH "PPU lift output")
+set(SPU_DIR       "${CMAKE_CURRENT_SOURCE_DIR}/../work/spu" CACHE PATH "SPU lift output")
+set(PS3RECOMP_BUILD_DIR "" CACHE PATH "Prebuilt runtime (libps3recomp_runtime.a and ps3recomp_runtime_deps.cmake); empty: build it here")
+set(DIVINEBLADE_VERSION "0.0.0-dev" CACHE STRING "Launcher version, shown in the log")
+option(DIVINEBLADE_SPU "Compile and register the lifted SPU images" ON)
+set(DIVINEBLADE_LIFT_OPT "-O1" CACHE STRING "Optimization of the lifted PPU code (huge translation units: -O1 is the usual choice)")
+option(DIVINEBLADE_SHADOW_STACK "Keep the guest shadow call stack of a --shadow-stack lift (backtraces); OFF compiles it out" ON)
+
+foreach(dir PS3RECOMP_DIR RECOMP_DIR SPU_DIR)
+    get_filename_component(${dir} "${${dir}}" ABSOLUTE)
+endforeach()
+message(STATUS "DivineBlade: ps3recomp ${PS3RECOMP_DIR}")
+message(STATUS "DivineBlade: PPU lift  ${RECOMP_DIR}")
+
+if(NOT EXISTS "${PS3RECOMP_DIR}/runtime/ppu/tests/boot_main.cpp")
+    message(FATAL_ERROR "${PS3RECOMP_DIR} is not a ps3recomp checkout (no runtime/ppu/tests/boot_main.cpp)")
+endif()
+if(NOT EXISTS "${RECOMP_DIR}/ppu_recomp.h")
+    message(FATAL_ERROR "No ppu_recomp.h in ${RECOMP_DIR}: lift the game first (divineblade lift)")
+endif()
+
+# --- The runtime library -----------------------------------------------------
+if(PS3RECOMP_BUILD_DIR)
+    get_filename_component(PS3RECOMP_BUILD_DIR "${PS3RECOMP_BUILD_DIR}" ABSOLUTE)
+    set(_rt "${PS3RECOMP_BUILD_DIR}/libps3recomp_runtime.a")
+    if(NOT EXISTS "${_rt}")
+        message(FATAL_ERROR "No prebuilt runtime at ${_rt}")
+    endif()
+    add_library(ps3recomp_runtime STATIC IMPORTED GLOBAL)
+    set_target_properties(ps3recomp_runtime PROPERTIES IMPORTED_LOCATION "${_rt}")
+    # The static libraries the runtime links (SDL3, glslang, SPIRV-Tools, ...),
+    # listed by ps3recomp's configure beside the library.
+    set(_deps "${PS3RECOMP_BUILD_DIR}/ps3recomp_runtime_deps.cmake")
+    if(EXISTS "${_deps}")
+        set(PS3RECOMP_RUNTIME_DEPS "")
+        include("${_deps}")
+        set_property(TARGET ps3recomp_runtime APPEND PROPERTY INTERFACE_LINK_LIBRARIES ${PS3RECOMP_RUNTIME_DEPS})
+    endif()
+    # Compile definitions the runtime exports publicly (the renderer route the
+    # boot harness compiles against) and the shared libraries it links (vkd3d),
+    # written by packaging/export_runtime.py. Without the file: a runtime built
+    # with neither (the null backend alone).
+    set(_defs "${PS3RECOMP_BUILD_DIR}/divineblade_runtime_defs.cmake")
+    if(EXISTS "${_defs}")
+        set(DIVINEBLADE_RUNTIME_DEFS "")
+        set(DIVINEBLADE_RUNTIME_SHARED "")
+        include("${_defs}")
+        set_property(TARGET ps3recomp_runtime APPEND PROPERTY INTERFACE_COMPILE_DEFINITIONS ${DIVINEBLADE_RUNTIME_DEFS})
+        set_property(TARGET ps3recomp_runtime APPEND PROPERTY INTERFACE_LINK_LIBRARIES ${DIVINEBLADE_RUNTIME_SHARED})
+        message(STATUS "DivineBlade: runtime defines ${DIVINEBLADE_RUNTIME_DEFS}")
+    endif()
+    find_package(Threads REQUIRED)
+    set_property(TARGET ps3recomp_runtime APPEND PROPERTY INTERFACE_LINK_LIBRARIES Threads::Threads ${CMAKE_DL_LIBS} m)
+    message(STATUS "DivineBlade: prebuilt runtime ${_rt}")
+else()
+    add_subdirectory("${PS3RECOMP_DIR}" "${CMAKE_BINARY_DIR}/ps3recomp" EXCLUDE_FROM_ALL)
+    message(STATUS "DivineBlade: runtime built from source")
+endif()
+
+# --- The PPU lift ------------------------------------------------------------
+file(GLOB RECOMP_SOURCES CONFIGURE_DEPENDS "${RECOMP_DIR}/*.c" "${RECOMP_DIR}/*.cpp")
+list(FILTER RECOMP_SOURCES EXCLUDE REGEX "/(hle_nid_table|ppu_hle_nids)\\.cpp$")
+if(NOT RECOMP_SOURCES)
+    message(FATAL_ERROR "${RECOMP_DIR} has ppu_recomp.h but no lifted sources")
+endif()
+list(LENGTH RECOMP_SOURCES _n)
+message(STATUS "DivineBlade: ${_n} lifted PPU source file(s)")
+
+# The HLE NID table: the lift's own if it has one, otherwise generated from the
+# runtime's modules (the canonical every-module table).
+if(EXISTS "${RECOMP_DIR}/hle_nid_table.cpp")
+    set(HLE_NID_TABLE "${RECOMP_DIR}/hle_nid_table.cpp")
+else()
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    set(HLE_NID_TABLE "${CMAKE_CURRENT_BINARY_DIR}/hle_nid_table.cpp")
+    add_custom_command(OUTPUT "${HLE_NID_TABLE}"
+        COMMAND "${Python3_EXECUTABLE}" "${PS3RECOMP_DIR}/tools/gen_hle_nids.py" --all --out "${HLE_NID_TABLE}"
+        DEPENDS "${PS3RECOMP_DIR}/tools/gen_hle_nids.py"
+        COMMENT "Generating the HLE NID table")
+endif()
+
+# --- The SPU lift (optional) -------------------------------------------------
+set(SPU_SOURCES "")
+if(DIVINEBLADE_SPU)
+    file(GLOB _spu CONFIGURE_DEPENDS "${SPU_DIR}/*/spu_recomp.c")
+    if(_spu)
+        list(APPEND SPU_SOURCES ${_spu} "${PS3RECOMP_DIR}/runtime/spu/spu_dispatch_mt.c")
+        if(EXISTS "${SPU_DIR}/spu_workloads.c")
+            list(APPEND SPU_SOURCES "${SPU_DIR}/spu_workloads.c")
+        endif()
+        list(LENGTH _spu _n)
+        message(STATUS "DivineBlade: ${_n} lifted SPU image(s)")
+        set_source_files_properties(${SPU_SOURCES} PROPERTIES
+            INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu"
+            COMPILE_DEFINITIONS SPU_USE_DISPATCH_MT
+            COMPILE_OPTIONS "-O2;-w")
+    else()
+        message(STATUS "DivineBlade: no SPU lift in ${SPU_DIR}")
+    endif()
+endif()
+
+# --- The executable ----------------------------------------------------------
+add_executable(divineblade
+    ${RECOMP_SOURCES}
+    ${SPU_SOURCES}
+    "${HLE_NID_TABLE}"
+    "${PS3RECOMP_DIR}/runtime/ppu/ppu_loader.cpp"
+    "${PS3RECOMP_DIR}/runtime/ppu/ppu_hle.cpp"
+    "${PS3RECOMP_DIR}/runtime/ppu/ppu_fs.cpp"
+    "${PS3RECOMP_DIR}/runtime/ppu/ppu_sysprx.cpp"
+    "${PS3RECOMP_DIR}/runtime/ppu/tests/boot_main.cpp"   # the toolkit's instrumented boot harness
+    hs_port.cpp
+)
+target_include_directories(divineblade PRIVATE
+    "${RECOMP_DIR}"
+    "${PS3RECOMP_DIR}/include"
+    "${PS3RECOMP_DIR}/runtime/ppu"
+    "${PS3RECOMP_DIR}/runtime/spu"
+    "${PS3RECOMP_DIR}/runtime/memory"
+    "${PS3RECOMP_DIR}/runtime/syscalls"
+    "${PS3RECOMP_DIR}/runtime/platform"
+    "${PS3RECOMP_DIR}/libs/video"
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+)
+target_compile_definitions(divineblade PRIVATE DIVINEBLADE_VERSION="${DIVINEBLADE_VERSION}")
+target_link_libraries(divineblade PRIVATE ps3recomp_runtime)
+set_target_properties(divineblade PROPERTIES LINKER_LANGUAGE CXX)
+
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(divineblade PRIVATE -Wall -Wno-unused-parameter -fno-strict-aliasing)
+endif()
+# Lifted code: machine-generated, so no warnings; and no floating-point
+# contraction, so a PPC fmadd stays the one rounding it is and nothing else
+# becomes one.
+set_source_files_properties(${RECOMP_SOURCES} PROPERTIES COMPILE_OPTIONS "-w;-ffp-contract=off;${DIVINEBLADE_LIFT_OPT}")
+if(NOT DIVINEBLADE_SHADOW_STACK)
+    target_compile_definitions(divineblade PRIVATE DS_NO_SHADOW_STACK)
+endif()
+
+# vkd3d and other shared libraries shipped beside the executable.
+if(UNIX AND NOT APPLE)
+    set_target_properties(divineblade PROPERTIES BUILD_RPATH "\$ORIGIN;\$ORIGIN/lib" INSTALL_RPATH "\$ORIGIN;\$ORIGIN/lib")
+endif()
+
+install(TARGETS divineblade RUNTIME DESTINATION bin)

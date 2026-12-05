@@ -1,0 +1,5 @@
+# The ps3recomp this port builds against: one exact commit of the fork, never a branch.
+# The AppImage ships this commit's sources and its prebuilt runtime; CI checks that
+# both come from exactly this commit. Change it only in a commit of its own.
+repo=https://github.com/JonathanDC64/ps3recomp
+commit=13da00571ac503e89aa632861c08c25bfbf28387

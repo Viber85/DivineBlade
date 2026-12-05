@@ -1,0 +1,334 @@
+name: Build
+
+# One pipeline for every push, pull request and release tag:
+#   tests          the launcher's unit tests
+#   appimage       the pinned runtime (portable renderer, Vulkan + vkd3d fallback), built with the pinned LLVM on
+#                  ubuntu-22.04 (glibc 2.35, the oldest supported); the port built and booted against ps3recomp's
+#                  synthetic smoke title, on the null backend and on Vulkan (lavapipe); then the AppImage.
+#   portable       the AppImage on other distributions, in clean containers with no compiler or dev packages:
+#                  its own toolchain builds the port against the smoke title and the result boots. This is what
+#                  a player's machine does with the real game.
+#   release        on a v* tag: the AppImage and its .sha256 as a GitHub release (what the launcher updates from).
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Launcher unit tests
+        run: |
+          python -m compileall -q launcher packaging tests
+          PYTHONPATH=launcher python -m unittest discover -s tests -v
+
+  appimage:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 150
+    env:
+      LLVM_VERSION: 22.1.8
+      LLVM_URL: https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/LLVM-22.1.8-Linux-X64.tar.xz
+      LLVM_SHA256: df0e1ecf16caf3489a272a5eea4eec9b0d82878f6477fa309504f918a0006384
+      LLVM_DIR: ${{ github.workspace }}/.ci-cache/llvm
+      VKD3D_VERSION: "2.1"
+      VKD3D_SHA256: 7510146aff2adfb4ae07ab890701a607e5ff7c66e57100cfc9f630ec92eeda6a
+      VULKAN_HEADERS_VERSION: 1.3.275
+      VULKAN_HEADERS_COMMIT: 217e93c664ec6704ec2d8c36fa116c1a4a1e2d40
+      DEPS_DIR: ${{ github.workspace }}/.ci-cache/deps
+      LIBXML2_URL: https://download.gnome.org/sources/libxml2/2.9/libxml2-2.9.14.tar.xz
+      LIBXML2_SHA256: 60d74a257d1ccec0475e749cba2f21559e48139efba6ff28224357c7c798dfee
+      PBS_URL: https://github.com/astral-sh/python-build-standalone/releases/download/20241016/cpython-3.12.7+20241016-x86_64-unknown-linux-gnu-install_only.tar.gz
+      PBS_SHA256: 43576f7db1033dd57b900307f09c2e86f371152ac8a2607133afa51cbfc36064
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read the ps3recomp pin
+        id: pin
+        run: |
+          echo "repo=$(sed -n 's#^repo=https://github.com/##p' ps3recomp.pin)" >> "$GITHUB_OUTPUT"
+          echo "commit=$(sed -n 's/^commit=//p' ps3recomp.pin)" >> "$GITHUB_OUTPUT"
+          echo "version=$(cat VERSION)" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the pinned ps3recomp
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ steps.pin.outputs.repo }}
+          ref: ${{ steps.pin.outputs.commit }}
+          path: ps3recomp
+          persist-credentials: false
+
+      - name: Build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build pkg-config patchelf flex bison libjson-perl spirv-headers \
+            libvulkan-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev \
+            libxss-dev libxinerama-dev libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev \
+            libegl-dev libgl-dev libgles-dev libdrm-dev libgbm-dev libpulse-dev libasound2-dev \
+            libpipewire-0.3-dev libdbus-1-dev libudev-dev libibus-1.0-dev \
+            mesa-vulkan-drivers xvfb squashfs-tools file
+
+      - name: Restore vkd3d
+        id: deps-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.DEPS_DIR }}
+          key: deps-vkd3d-${{ env.VKD3D_VERSION }}-vulkan-${{ env.VULKAN_HEADERS_VERSION }}-ubuntu-22.04-v1
+
+      - name: Vulkan headers
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: KhronosGroup/Vulkan-Headers
+          ref: ${{ env.VULKAN_HEADERS_COMMIT }}
+          path: vulkan-headers
+          persist-credentials: false
+
+      - name: Build vkd3d
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$DEPS_DIR/include"
+          cp -r vulkan-headers/include/vulkan vulkan-headers/include/vk_video "$DEPS_DIR/include/"
+          rm -rf vulkan-headers
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 5 -o vkd3d.tar.xz "https://dl.winehq.org/vkd3d/source/vkd3d-$VKD3D_VERSION.tar.xz" \
+            || curl -fsSL --retry 5 -o vkd3d.tar.xz "https://github.com/JonathanDC64/Soulbrandt/releases/download/third-party-sources/vkd3d-$VKD3D_VERSION.tar.xz"
+          echo "$VKD3D_SHA256  vkd3d.tar.xz" | sha256sum -c -
+          tar xf vkd3d.tar.xz
+          cd "vkd3d-$VKD3D_VERSION"
+          ./configure -q --prefix="$DEPS_DIR" --disable-doxygen-doc CPPFLAGS="-I$DEPS_DIR/include"
+          make -s -j"$(nproc)"
+          make -s install
+          mkdir -p "$DEPS_DIR/share/licenses/vkd3d"
+          cp LICENSE COPYING AUTHORS "$DEPS_DIR/share/licenses/vkd3d/"
+          echo "vkd3d $VKD3D_VERSION, unchanged, LGPL 2.1 or later; source https://dl.winehq.org/vkd3d/source/vkd3d-$VKD3D_VERSION.tar.xz (SHA-256 $VKD3D_SHA256)." \
+            > "$DEPS_DIR/share/licenses/vkd3d/README.txt"
+
+      - name: Save vkd3d
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.DEPS_DIR }}
+          key: ${{ steps.deps-cache.outputs.cache-primary-key }}
+
+      - name: Restore LLVM
+        id: llvm-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.LLVM_DIR }}
+          key: llvm-${{ env.LLVM_SHA256 }}-trimmed-v1
+
+      # The compiler the runtime is built with is the one shipped to the player: clang, lld, clang's headers and
+      # libc++ (static), trimmed from LLVM's own release; plus a minimal libxml2 that LLVM's binaries load.
+      - name: LLVM
+        if: steps.llvm-cache.outputs.cache-hit != 'true'
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 5 -o llvm.tar.xz "$LLVM_URL"
+          echo "$LLVM_SHA256  llvm.tar.xz" | sha256sum -c -
+          mkdir -p "$LLVM_DIR"
+          top="LLVM-$LLVM_VERSION-Linux-X64"
+          tar -xJf llvm.tar.xz -C "$LLVM_DIR" --strip-components=1 --wildcards \
+            "$top/bin/clang" "$top/bin/clang++" "$top/bin/clang-22" "$top/bin/lld" "$top/bin/ld.lld" \
+            "$top/lib/clang/*" "$top/include/c++/*" "$top/include/x86_64-unknown-linux-gnu/*" \
+            "$top/lib/x86_64-unknown-linux-gnu/*" "$top/LICENSE.TXT" || echo "tar: some patterns had no match"
+          rm llvm.tar.xz
+          for f in bin/clang bin/clang++ bin/ld.lld include/c++/v1/format lib/x86_64-unknown-linux-gnu/libc++.a; do
+            [ -e "$LLVM_DIR/$f" ] || { echo "::error::LLVM's archive has no $f"; exit 1; }
+          done
+          curl -fsSL --retry 5 -o libxml2.tar.xz "$LIBXML2_URL"
+          echo "$LIBXML2_SHA256  libxml2.tar.xz" | sha256sum -c -
+          tar xf libxml2.tar.xz
+          cd libxml2-2.9.14
+          ./configure -q --disable-static --without-python --without-icu --without-lzma --without-zlib \
+            --without-http --without-ftp --without-modules
+          make -s -j"$(nproc)"
+          mkdir -p "$LLVM_DIR/lib" "$LLVM_DIR/licenses/libxml2"
+          cp .libs/libxml2.so.2.9.14 "$LLVM_DIR/lib/libxml2.so.2"
+          strip --strip-unneeded "$LLVM_DIR/lib/libxml2.so.2"
+          cp Copyright "$LLVM_DIR/licenses/libxml2/"
+          for b in clang-22 lld; do patchelf --set-rpath '$ORIGIN/../lib' "$LLVM_DIR/bin/$b"; done
+          ldd "$LLVM_DIR/bin/clang-22" "$LLVM_DIR/bin/lld"
+
+      - name: Save LLVM
+        if: steps.llvm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.LLVM_DIR }}
+          key: ${{ steps.llvm-cache.outputs.cache-primary-key }}
+
+      - name: Toolchain flags
+        run: |
+          {
+            echo "CC=$LLVM_DIR/bin/clang"
+            echo "CXX=$LLVM_DIR/bin/clang++"
+            echo "CFLAGS=-I$DEPS_DIR/include"
+            echo "CXXFLAGS=-stdlib=libc++ -I$DEPS_DIR/include"
+            echo "LDFLAGS=-fuse-ld=lld -stdlib=libc++ -static-libstdc++ -rtlib=libgcc -unwindlib=libgcc -static-libgcc -Wl,-Bstatic -lc++abi -Wl,-Bdynamic"
+            echo "PKG_CONFIG_PATH=$DEPS_DIR/lib/pkgconfig"
+            echo "CMAKE_PREFIX_PATH=$DEPS_DIR"
+          } >> "$GITHUB_ENV"
+          "$LLVM_DIR/bin/clang" --version
+
+      - name: Build the runtime
+        run: |
+          cmake -S packaging/runtime -B rt -G Ninja -DCMAKE_BUILD_TYPE=Release -DPS3RECOMP_DIR="$PWD/ps3recomp"
+          ninja -C rt ps3recomp_runtime ps3recomp_smoke_lift
+
+      - name: Export the runtime (relocatable)
+        run: |
+          python3 packaging/export_runtime.py --build rt --vkd3d "$DEPS_DIR" \
+            --pin "${{ steps.pin.outputs.commit }}" --out out/runtime
+          ls -la out/runtime out/runtime/deps out/runtime/lib
+          cat out/runtime/divineblade_runtime_defs.cmake
+
+      - name: Build the port against the smoke title
+        run: |
+          cmake -S port -B build-smoke -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DPS3RECOMP_DIR="$PWD/ps3recomp" -DRECOMP_DIR="$PWD/rt/ps3recomp/smoke/lift" \
+            -DSPU_DIR=/nonexistent -DPS3RECOMP_BUILD_DIR="$PWD/out/runtime" \
+            -DDIVINEBLADE_VERSION="${{ steps.pin.outputs.version }}"
+          ninja -C build-smoke divineblade
+          ldd build-smoke/divineblade || true
+
+      - name: Boot the smoke title (null renderer)
+        run: |
+          set -o pipefail
+          RSX_BACKEND=null LD_LIBRARY_PATH="$PWD/out/runtime/lib" timeout 120 \
+            ./build-smoke/divineblade rt/ps3recomp/smoke/smoke.elf 2>&1 | tee smoke-null.log
+          grep -q "\[divineblade\] version" smoke-null.log
+          grep -q "\[smoke\] PASS" smoke-null.log
+
+      - name: Boot the smoke title (Vulkan renderer on lavapipe)
+        run: |
+          set -o pipefail
+          RSX_BACKEND=vulkan LD_LIBRARY_PATH="$PWD/out/runtime/lib" RSX_STATE_DIR="$RUNNER_TEMP" timeout 180 \
+            xvfb-run -a -s "-screen 0 1280x800x24" ./build-smoke/divineblade rt/ps3recomp/smoke/smoke.elf 2>&1 | tee smoke-vulkan.log
+          grep "\[rsx_out\] route" smoke-vulkan.log
+          grep -q "\[rsx_out\] route vulkan" smoke-vulkan.log
+          grep -q "\[smoke\] PASS" smoke-vulkan.log
+
+      - name: Sysroot for the player's machine
+        run: python3 packaging/make_sysroot.py --out out/sysroot --gcc 12
+
+      - name: Python for the launcher and the lifters
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 5 -o pbs.tar.gz "$PBS_URL"
+          echo "$PBS_SHA256  pbs.tar.gz" | sha256sum -c -
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          tar -xzf pbs.tar.gz -C "$GITHUB_WORKSPACE/out"
+          py="$GITHUB_WORKSPACE/out/python/bin/python3"
+          "$py" -m pip install --no-cache-dir -r "$GITHUB_WORKSPACE/ps3recomp/requirements.txt" cmake ninja
+          "$py" -c "import tkinter, capstone, Crypto; print('tk', tkinter.TkVersion)"
+          "$GITHUB_WORKSPACE/out/python/bin/cmake" --version
+          "$GITHUB_WORKSPACE/out/python/bin/ninja" --version
+
+      - name: Assemble the AppImage
+        run: |
+          curl -fsSL --retry 5 -o "$RUNNER_TEMP/appimagetool" \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$RUNNER_TEMP/appimagetool"
+          REPO="$PWD" PS3RECOMP_DIR="$PWD/ps3recomp" RUNTIME_EXPORT="$PWD/out/runtime" \
+          SMOKE_EXE="$PWD/build-smoke/divineblade" SMOKE_ELF="$PWD/rt/ps3recomp/smoke/smoke.elf" \
+          SYSROOT_DIR="$PWD/out/sysroot" PYTHON_DIR="$PWD/out/python" APPIMAGETOOL="$RUNNER_TEMP/appimagetool" \
+          OUT="$PWD/DivineBlade-x86_64.AppImage" bash packaging/appimage/assemble.sh
+
+      - name: The AppImage's own smoke test
+        run: |
+          export DIVINEBLADE_DATA="$RUNNER_TEMP/db-data" APPIMAGE_EXTRACT_AND_RUN=1
+          ./DivineBlade-x86_64.AppImage --version
+          ./DivineBlade-x86_64.AppImage status
+          ./DivineBlade-x86_64.AppImage test smoke-null
+          xvfb-run -a ./DivineBlade-x86_64.AppImage test system || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DivineBlade-x86_64.AppImage
+          path: |
+            DivineBlade-x86_64.AppImage
+            DivineBlade-x86_64.AppImage.sha256
+          if-no-files-found: error
+          compression-level: 0
+
+      # CI only: the smoke title's lift, so the portable job can build the port from sources the way a player's
+      # machine builds the game.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smoke-lift
+          path: |
+            rt/ps3recomp/smoke/lift
+            rt/ps3recomp/smoke/smoke.elf
+          if-no-files-found: error
+
+  portable:
+    needs: appimage
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["fedora:41", "archlinux:latest", "ubuntu:24.04"]
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: DivineBlade-x86_64.AppImage
+      - uses: actions/download-artifact@v4
+        with:
+          name: smoke-lift
+          path: smoke
+      - name: Build and boot with the AppImage's own toolchain (no system compiler)
+        shell: bash
+        run: |
+          set -euxo pipefail
+          sha256sum -c DivineBlade-x86_64.AppImage.sha256
+          chmod +x DivineBlade-x86_64.AppImage
+          ./DivineBlade-x86_64.AppImage --appimage-extract > /dev/null
+          ! command -v cc && ! command -v gcc && ! command -v clang
+          export DIVINEBLADE_DATA="$PWD/db-data"
+          app=squashfs-root/AppRun
+          $app --version
+          $app test smoke-null
+          $app setup --eboot "$PWD/smoke/smoke.elf" --renderer null --jobs 2
+          mkdir -p "$DIVINEBLADE_DATA/work/recomp"
+          cp smoke/lift/* "$DIVINEBLADE_DATA/work/recomp/"
+          $app build
+          $app run --seconds 60
+          grep -q "\[smoke\] PASS" "$DIVINEBLADE_DATA"/runs/*-play/game.log
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [tests, appimage, portable]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: DivineBlade-x86_64.AppImage
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          [ "v$(cat VERSION)" = "$tag" ] || { echo "::error::VERSION ($(cat VERSION)) does not match $tag"; exit 1; }
+          pre=""
+          case "$tag" in *-*) pre="--prerelease";; esac
+          notes="docs/releases/${tag}.md"
+          [ -f "$notes" ] && notes_arg=(--notes-file "$notes") || notes_arg=(--generate-notes)
+          gh release create "$tag" DivineBlade-x86_64.AppImage DivineBlade-x86_64.AppImage.sha256 \
+            --title "DivineBlade ${tag#v}" $pre "${notes_arg[@]}"

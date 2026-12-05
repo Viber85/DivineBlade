@@ -1,0 +1,261 @@
+"""Unit tests for the launcher: no game files, no network, no GPU."""
+import importlib.util
+import json
+import os
+import struct
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "launcher"))
+
+from divineblade import game, jobs, pipeline, run, settings, updater  # noqa: E402
+
+
+def make_sfo(entries: dict) -> bytes:
+    keys, data, index = b"", b"", b""
+    for key, value in entries.items():
+        if isinstance(value, int):
+            raw, fmt = struct.pack("<I", value), 0x0404
+        else:
+            raw, fmt = value.encode() + b"\x00", 0x0204
+        index += struct.pack("<HHIII", len(keys), fmt, len(raw), len(raw), len(data))
+        keys += key.encode() + b"\x00"
+        data += raw
+    key_table = 20 + len(index)
+    data_table = key_table + len(keys)
+    header = b"\x00PSF" + struct.pack("<IIII", 0x101, key_table, data_table, len(entries))
+    return header + index + keys + data
+
+
+def make_elf(machine=21, big_endian=True, entry=0xEAFB38) -> bytes:
+    head = bytearray(64)
+    head[:4] = b"\x7fELF"
+    head[4] = 2
+    head[5] = 2 if big_endian else 1
+    struct.pack_into(">H", head, 18, machine)
+    struct.pack_into(">Q", head, 24, entry)
+    return bytes(head) + b"\x00" * 64
+
+
+class Temp(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.env = mock.patch.dict(os.environ, {"DIVINEBLADE_DATA": str(self.dir / "data")})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+        self.tmp.cleanup()
+
+
+class GameTests(Temp):
+    def test_param_sfo(self):
+        path = self.dir / "PARAM.SFO"
+        path.write_bytes(make_sfo({"TITLE_ID": "BCES00078", "APP_VER": "01.10", "TITLE": "Heavenly Sword", "RESOLUTION": 63}))
+        sfo = game.read_param_sfo(path)
+        self.assertEqual(sfo["TITLE_ID"], "BCES00078")
+        self.assertEqual(sfo["APP_VER"], "01.10")
+        self.assertEqual(sfo["RESOLUTION"], 63)
+
+    def test_game_root_from_any_level(self):
+        usrdir = self.dir / "HS" / "PS3_GAME" / "USRDIR"
+        usrdir.mkdir(parents=True)
+        (usrdir.parent / "PARAM.SFO").write_bytes(make_sfo({"TITLE_ID": "BCES00078"}))
+        for chosen in (self.dir / "HS", usrdir.parent, usrdir):
+            self.assertEqual(game.find_game_root(chosen), self.dir / "HS")
+        game.check_game_root(self.dir / "HS")
+
+    def test_wrong_game(self):
+        (self.dir / "X" / "PS3_GAME").mkdir(parents=True)
+        (self.dir / "X" / "PS3_GAME" / "PARAM.SFO").write_bytes(make_sfo({"TITLE_ID": "BLUS30443"}))
+        with self.assertRaises(game.GameError):
+            game.check_game_root(self.dir / "X")
+
+    def test_elf_checks(self):
+        good = self.dir / "EBOOT.ELF"
+        good.write_bytes(make_elf())
+        info = game.inspect_elf(good)
+        self.assertEqual(info.entry_opd, 0xEAFB38)
+        self.assertFalse(info.known)  # synthetic bytes are not the real game
+        for name, data in (("enc.bin", b"SCE\x00" + b"\x00" * 100), ("le.elf", make_elf(big_endian=False)),
+                           ("spu.elf", make_elf(machine=23)), ("txt", b"hello")):
+            (self.dir / name).write_bytes(data)
+            with self.assertRaises(game.GameError, msg=name):
+                game.inspect_elf(self.dir / name)
+
+
+class StampTests(Temp):
+    def test_roundtrip(self):
+        st = jobs.Stamp(self.dir / "s" / "x.json")
+        self.assertFalse(st.matches({"a": 1}))
+        st.write({"a": 1}, files=3)
+        self.assertTrue(st.matches({"a": 1}))
+        self.assertFalse(st.matches({"a": 2}))
+        st.clear()
+        self.assertIsNone(st.read())
+
+    def test_fingerprint_stable(self):
+        self.assertEqual(jobs.fingerprint({"b": 1, "a": 2}), jobs.fingerprint({"a": 2, "b": 1}))
+
+    def test_job_runs_and_fails(self):
+        lines = []
+        job = jobs.Job(log=lines.append)
+        self.assertEqual(job.run([sys.executable, "-c", "print('hi')"]), 0)
+        self.assertIn("hi", lines)
+        with self.assertRaises(jobs.StepFailed):
+            job.run([sys.executable, "-c", "raise SystemExit(3)"])
+        self.assertEqual(job.run([sys.executable, "-c", "raise SystemExit(3)"], check=False), 3)
+
+    def test_job_timeout(self):
+        job = jobs.Job(log=lambda line: None)
+        rc = job.run([sys.executable, "-c", "import time; time.sleep(30)"], timeout=1, check=False)
+        self.assertNotEqual(rc, 0)
+
+
+class PipelineTests(Temp):
+    def test_pin(self):
+        pin = pipeline.read_pin(ROOT)
+        self.assertRegex(pin["commit"], r"^[0-9a-f]{40}$")
+        self.assertTrue(pin["repo"].startswith("https://github.com/"))
+
+    def test_jobs_positive(self):
+        self.assertGreaterEqual(pipeline.default_jobs(), 1)
+
+    def test_status_without_anything(self):
+        st = pipeline.status(settings.Settings())
+        self.assertEqual(st, {"lift-ppu": "missing", "lift-spu": "missing", "build": "missing"})
+
+
+class SettingsTests(Temp):
+    def test_roundtrip_and_unknown_keys(self):
+        s = settings.Settings(renderer="legacy", resolution="1920x1080", extra_env="A=1\n# c\nB = two\nbad")
+        s.save()
+        raw = json.loads((self.dir / "data" / "settings.json").read_text())
+        raw["from_the_future"] = True
+        (self.dir / "data" / "settings.json").write_text(json.dumps(raw))
+        loaded = settings.Settings.load()
+        self.assertEqual(loaded.renderer, "legacy")
+        self.assertEqual(loaded.size(), (1920, 1080))
+        self.assertEqual(loaded.extra_env_dict(), {"A": "1", "B": "two"})
+
+
+class LogWatcherTests(unittest.TestCase):
+    def test_milestones_and_fps(self):
+        report = run.RunReport(log_path=Path("x"))
+        events = []
+        watcher = run.LogWatcher(report, lambda kind, value: events.append((kind, value)))
+        lines = [
+            "[divineblade] version 0.1.0, renderer route vulkan",
+            "[boot] VFS root: /games/hs",
+            "[rsx_out] route vulkan (the new path on its Vulkan backend)",
+            "[boot] MAIN guest thread tid=12",
+            "[cellGame] BootCheck()",
+            "[hle] unimplemented NID 0x1234 in cellFoo",
+            "[hle] unimplemented NID 0x1234 in cellFoo",
+        ]
+        lines += [f"[divineblade-stats] t={i}.0 flips={i * 30} presented={i * 30} fps={30 if i else 0}.0 present_fps=30.0"
+                  for i in range(0, 13)]
+        for line in lines:
+            watcher(line)
+        self.assertEqual(report.route, "vulkan")
+        for key in ("runner", "elf", "renderer", "guest", "bootcheck", "first_frame", "steady"):
+            self.assertIn(key, report.reached, key)
+        self.assertEqual(report.furthest(), "Igra crta 10 s bez prekida")
+        self.assertEqual(report.problems["[hle] unimplemented NID 0x1234 in cellFoo"], 2)
+        summary = report.fps_summary()
+        self.assertAlmostEqual(summary["avg"], 30.0)
+        self.assertEqual(summary["seconds"], 12)
+        self.assertIn(("milestone", "Prvi frame igre"), events)
+
+
+class UpdaterTests(Temp):
+    def test_version_order(self):
+        v = updater.parse_version
+        self.assertLess(v("0.1.0"), v("0.1.1"))
+        self.assertLess(v("0.2.0-rc1"), v("0.2.0"))
+        self.assertLess(v("0.9.9"), v("v0.10.0"))
+
+    def _releases(self, *specs):
+        data = []
+        for tag, pre in specs:
+            data.append({"tag_name": tag, "draft": False, "prerelease": pre, "body": f"notes {tag}", "assets": [
+                {"name": updater.ASSET, "browser_download_url": f"https://x/{tag}/a", "size": 10},
+                {"name": updater.ASSET + ".sha256", "browser_download_url": f"https://x/{tag}/s", "size": 1},
+            ]})
+        return data
+
+    def test_check_channels(self):
+        data = self._releases(("v0.1.0", False), ("v0.2.0", False), ("v0.3.0-rc1", True))
+        response = mock.MagicMock()
+        response.__enter__.return_value = response
+        with mock.patch.object(updater, "_get", return_value=response), \
+             mock.patch("json.load", return_value=data), mock.patch.object(updater, "__version__", "0.1.0"):
+            self.assertEqual(updater.check("stable").version, "0.2.0")
+            self.assertEqual(updater.check("prerelease").version, "0.3.0-rc1")
+        with mock.patch.object(updater, "_get", return_value=response), \
+             mock.patch("json.load", return_value=data), mock.patch.object(updater, "__version__", "0.2.0"):
+            self.assertIsNone(updater.check("stable"))
+
+    def test_install_verifies_and_rolls_back(self):
+        import hashlib
+        payload = b"new appimage bytes"
+        target = self.dir / "DivineBlade-x86_64.AppImage"
+        target.write_bytes(b"old")
+        rel = updater.Release("0.2.0", "v0.2.0", "", False, "https://x/a", "https://x/s", len(payload))
+
+        def fake_get(url, timeout=20):
+            body = hashlib.sha256(payload).hexdigest().encode() + b"  x" if url.endswith("/s") else payload
+            response = mock.MagicMock()
+            response.__enter__.return_value = response
+            chunks = [body, b""]
+            response.read.side_effect = lambda n=-1: chunks.pop(0) if n != -1 else body
+            response.headers = {"Content-Length": str(len(body))}
+            return response
+
+        with mock.patch.dict(os.environ, {"APPIMAGE": str(target)}), mock.patch.object(updater, "_get", fake_get):
+            updater.install(rel)
+            self.assertEqual(target.read_bytes(), payload)
+            self.assertTrue(os.access(target, os.X_OK))
+            updater.rollback()
+            self.assertEqual(target.read_bytes(), b"old")
+
+    def test_install_rejects_bad_checksum(self):
+        target = self.dir / "DivineBlade-x86_64.AppImage"
+        target.write_bytes(b"old")
+        rel = updater.Release("0.2.0", "v0.2.0", "", False, "https://x/a", "https://x/s", 3)
+
+        def fake_get(url, timeout=20):
+            body = b"0" * 64 if url.endswith("/s") else b"bad"
+            response = mock.MagicMock()
+            response.__enter__.return_value = response
+            chunks = [body, b""]
+            response.read.side_effect = lambda n=-1: chunks.pop(0) if n != -1 else body
+            response.headers = {}
+            return response
+
+        with mock.patch.dict(os.environ, {"APPIMAGE": str(target)}), mock.patch.object(updater, "_get", fake_get):
+            with self.assertRaises(updater.UpdateError):
+                updater.install(rel)
+        self.assertEqual(target.read_bytes(), b"old")
+
+
+class ExportRuntimeTests(unittest.TestCase):
+    def test_reads_cmake_lists(self):
+        spec = importlib.util.spec_from_file_location("export_runtime", ROOT / "packaging" / "export_runtime.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "deps.cmake"
+            f.write_text('set(PS3RECOMP_RUNTIME_DEPS\n    "/a/libSDL3.a"\n    "/b/libglslang.a")\n'
+                         'set(OTHER "x")\nset(DEFS "A;B=1")\n')
+            self.assertEqual(mod.read_cmake_list(f, "PS3RECOMP_RUNTIME_DEPS"), ["/a/libSDL3.a", "/b/libglslang.a"])
+            self.assertEqual(mod.read_cmake_list(f, "DEFS"), ["A", "B=1"])
+
+
+if __name__ == "__main__":
+    unittest.main()

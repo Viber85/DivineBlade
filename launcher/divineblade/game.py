@@ -1,0 +1,118 @@
+"""The one game this port is for, and the checks on the player's copy of it."""
+from __future__ import annotations
+
+import hashlib
+import struct
+from dataclasses import dataclass
+from pathlib import Path
+
+# Heavenly Sword, European disc with the 1.10 update, decrypted EBOOT (RPCS3:
+# Utilities > Decrypt PS3 Binaries). Only these facts about the game are in the
+# repository: no game bytes.
+TITLE = "Heavenly Sword"
+TITLE_ID = "BCES00078"
+APP_VER = "01.10"
+ELF_SHA256 = "77f6024f89a7de4ab8e397209309a2f5df575b9b1731dc5f610e5223a3a19f15"
+ENTRY_OPD = 0xEAFB38
+ENTRY_CODE = 0x12F90
+TOC = 0xF167E0
+CODE_END = 0xE8FBF4  # end of the last executable section; above it is data
+
+# The PPU lifter's flags for this game, kept in one place: lift stamps hash
+# this dict, so changing it re-lifts.
+LIFT_OPTIONS = {
+    "chunk_lines": 150000,
+    "code_end": CODE_END,
+    "shadow_stack": True,  # backtraces while bringing the game up; DS_NO_SHADOW_STACK compiles it out
+    "override_funcs": [],
+    "insn_hooks": [],
+}
+
+
+class GameError(Exception):
+    """A problem with the player's game files, worded for the player."""
+
+
+@dataclass
+class ElfInfo:
+    path: Path
+    sha256: str
+    entry_opd: int
+    known: bool
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def inspect_elf(path: Path) -> ElfInfo:
+    path = Path(path)
+    if not path.is_file():
+        raise GameError(f"Datoteka ne postoji: {path}")
+    with open(path, "rb") as handle:
+        head = handle.read(64)
+    if head[:4] == b"SCE\x00":
+        raise GameError(
+            "Ovo je kriptirani EBOOT.BIN. Dekriptiraj ga u RPCS3 (Utilities > Decrypt PS3 Binaries) "
+            "i odaberi dobiveni EBOOT.ELF."
+        )
+    if len(head) < 64 or head[:4] != b"\x7fELF":
+        raise GameError("Datoteka nije ELF.")
+    if head[4] != 2 or head[5] != 2:
+        raise GameError("ELF nije 64-bitni big-endian (nije PS3 PPU program).")
+    machine = struct.unpack_from(">H", head, 18)[0]
+    if machine != 21:
+        raise GameError("ELF nije PowerPC64 (nije PS3 PPU program).")
+    entry = struct.unpack_from(">Q", head, 24)[0]
+    digest = sha256_file(path)
+    return ElfInfo(path=path, sha256=digest, entry_opd=entry, known=digest == ELF_SHA256)
+
+
+def read_param_sfo(path: Path) -> dict:
+    """PARAM.SFO's text and integer entries (TITLE_ID, APP_VER, TITLE, ...)."""
+    data = Path(path).read_bytes()
+    if data[:4] != b"\x00PSF":
+        raise GameError(f"{path} nije PARAM.SFO.")
+    key_table, data_table, count = struct.unpack_from("<III", data, 8)
+    entries = {}
+    for i in range(count):
+        key_off, fmt, length, _max_len, data_off = struct.unpack_from("<HHIII", data, 20 + i * 16)
+        end = data.index(b"\x00", key_table + key_off)
+        key = data[key_table + key_off : end].decode("utf-8", "replace")
+        raw = data[data_table + data_off : data_table + data_off + length]
+        if fmt == 0x0404:
+            entries[key] = struct.unpack("<I", raw[:4])[0]
+        else:
+            entries[key] = raw.rstrip(b"\x00").decode("utf-8", "replace")
+    return entries
+
+
+def find_game_root(chosen: Path) -> Path:
+    """The folder holding PS3_GAME, from the folder the player picked (it, PS3_GAME or USRDIR)."""
+    chosen = Path(chosen)
+    for candidate in (chosen, chosen.parent, chosen.parent.parent):
+        if (candidate / "PS3_GAME" / "PARAM.SFO").is_file():
+            return candidate
+    raise GameError(f"U {chosen} nema PS3_GAME/PARAM.SFO. Odaberi mapu igre (onu u kojoj je PS3_GAME).")
+
+
+def check_game_root(root: Path) -> dict:
+    sfo = read_param_sfo(Path(root) / "PS3_GAME" / "PARAM.SFO")
+    title_id = str(sfo.get("TITLE_ID", ""))
+    if title_id != TITLE_ID:
+        raise GameError(f"Ovo je igra {title_id or '?'}, a DivineBlade je za {TITLE_ID} ({TITLE}).")
+    return sfo
+
+
+def cpu_flags() -> set[str]:
+    try:
+        for line in Path("/proc/cpuinfo").read_text().splitlines():
+            if line.startswith("flags"):
+                return set(line.split(":", 1)[1].split())
+    except OSError:
+        pass
+    return set()

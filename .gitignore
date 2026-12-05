@@ -1,0 +1,11 @@
+# Everything made from a copy of the game stays out of git.
+/work/
+/game/
+/build*/
+/ps3recomp/
+/dist/
+/AppDir/
+*.AppImage
+__pycache__/
+*.pyc
+.venv/
