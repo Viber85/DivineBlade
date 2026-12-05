@@ -235,7 +235,11 @@ def run_test(job: Job, settings: Settings, name: str) -> list[Check]:
         detail = f"route {report.route or '?'}, exit {report.exit_code}, log {report.log_path}"
         return [Check(TESTS[name], ok, detail)]
     if name == "boot":
-        report = run.run_game(job, settings, seconds=settings.test_seconds, kind="boot-test")
+        # Every thread's guest call chain, a few times during the test: where the game waits when it stops
+        # making progress (port/hs_port.cpp, DIVINEBLADE_STACKS).
+        period = max(5, settings.test_seconds // 8)
+        report = run.run_game(job, settings, seconds=settings.test_seconds, kind="boot-test",
+                              extra_env={"DIVINEBLADE_STACKS": str(period)})
         checks = [boot_verdict(report)]
         summary = report.fps_summary(skip_seconds=report.reached.get("first_frame", 0) + 5)
         if summary:

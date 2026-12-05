@@ -8,10 +8,15 @@
  * change to the pinned runtime never has to be re-applied as a text patch.
  */
 #include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <thread>
+
+#include <dirent.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 
 extern "C" unsigned ppu_boot_frames_presented(void); /* boot_main.cpp: frames shown at a guest flip */
 extern "C" unsigned cellGcm_flip_request_count(void); /* cellGcmSys: flips the guest asked for */
@@ -92,6 +97,63 @@ void fullscreen_thread()
     }
 }
 
+/* DIVINEBLADE_STACKS=<seconds>: every that many seconds (8 times), each thread
+ * prints its guest call chain from the shadow stack: where the game's threads
+ * are when it stops making progress. The dumper signals one thread at a time;
+ * the handler runs on that thread, so it reads that thread's own stack.
+ * SIGRTMIN+6: glibc owns the first real-time signals, and the runtime parks
+ * threads with SIGRTMIN+4. */
+int stacks_signal() { return SIGRTMIN + 6; }
+
+void stacks_handler(int)
+{
+    const unsigned sp = g_ds_sp;
+    if (!sp)
+        return;  // a host thread that never entered guest code
+    char buf[1024];
+    int n = std::snprintf(buf, sizeof buf, "[stacks] tid=%ld depth=%u:", (long)syscall(SYS_gettid), sp);
+    const unsigned depth = sp < 8192u ? sp : 8192u;
+    for (unsigned i = depth; i > 0 && depth - i < 40 && n < (int)sizeof buf - 12; --i)
+        n += std::snprintf(buf + n, sizeof buf - n, " %08X", g_ds_stk[i - 1]);
+    if (n < (int)sizeof buf - 1)
+        buf[n++] = '\n';
+    (void)!write(2, buf, n);
+}
+
+void stacks_thread(double period)
+{
+    struct sigaction sa = {};
+    sa.sa_handler = stacks_handler;
+    sa.sa_flags = SA_RESTART;
+    sigaction(stacks_signal(), &sa, nullptr);
+    const pid_t pid = getpid();
+    for (int round = 1; round <= 8; ++round) {
+        std::this_thread::sleep_for(std::chrono::duration<double>(period));
+        std::fprintf(stderr, "[stacks] === round %d (innermost guest function first) ===\n", round);
+        std::fflush(stderr);
+        DIR* dir = opendir("/proc/self/task");
+        if (!dir)
+            return;
+        while (dirent* entry = readdir(dir)) {
+            const long tid = std::strtol(entry->d_name, nullptr, 10);
+            if (tid <= 0 || tid == (long)syscall(SYS_gettid))
+                continue;
+            char path[64], name[32] = "?";
+            std::snprintf(path, sizeof path, "/proc/self/task/%ld/comm", tid);
+            if (FILE* f = std::fopen(path, "r")) {
+                if (std::fgets(name, sizeof name, f))
+                    name[std::strcspn(name, "\n")] = 0;
+                std::fclose(f);
+            }
+            std::fprintf(stderr, "[stacks] thread %ld %s\n", tid, name);
+            std::fflush(stderr);
+            syscall(SYS_tgkill, pid, tid, stacks_signal());
+            std::this_thread::sleep_for(std::chrono::milliseconds(3));
+        }
+        closedir(dir);
+    }
+}
+
 /* One banner line, first in every log, so a diagnostic bundle always says
  * which build produced it. */
 struct Startup {
@@ -102,6 +164,11 @@ struct Startup {
                      route && *route ? route : "default");
         if (env_on("DIVINEBLADE_STATS"))
             std::thread(stats_thread).detach();
+        if (const char* e = std::getenv("DIVINEBLADE_STACKS")) {
+            const double period = std::atof(e);
+            if (period > 0)
+                std::thread(stacks_thread, period).detach();
+        }
         if (env_on("DIVINEBLADE_FULLSCREEN") && rsx_out_set_borderless)
             std::thread(fullscreen_thread).detach();
     }

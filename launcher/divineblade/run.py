@@ -181,6 +181,7 @@ def run_game(
     renderer: str | None = None,
     kind: str = "play",
     on_event=None,
+    extra_env: dict | None = None,
 ) -> RunReport:
     """Start the built game. seconds: stop it after that long (a test); None: until it exits."""
     exe = pipeline.executable()
@@ -192,6 +193,7 @@ def run_game(
     report = RunReport(log_path=run_dir / "game.log")
     watcher = LogWatcher(report, on_event)
     env = game_env(settings, renderer)
+    env.update(extra_env or {})
     start = time.monotonic()
     job.log(f"Starting the game ({env['RSX_BACKEND']}, {env['RSX_W']}x{env['RSX_H']}), log: {report.log_path}")
     with open(report.log_path, "w", encoding="utf-8", errors="replace") as log:
