@@ -8,8 +8,9 @@ export APPDIR="${APPDIR:-$HERE}"
 export PATH="$APPDIR/python/bin:$APPDIR/toolchain/llvm/bin:$PATH"
 export PYTHONNOUSERSITE=1
 export PYTHONPATH="$APPDIR/app/launcher"
-export TCL_LIBRARY="$(ls -d "$APPDIR"/python/lib/tcl8* 2>/dev/null | head -n1)"
-export TK_LIBRARY="$(ls -d "$APPDIR"/python/lib/tk8* 2>/dev/null | head -n1)"
+# Tcl/Tk's script libraries (tcl9.0, tk9.0; tcl8.6, tk8.6 in older Python builds).
+export TCL_LIBRARY="$(ls -d "$APPDIR"/python/lib/tcl[0-9].[0-9]* 2>/dev/null | head -n1)"
+export TK_LIBRARY="$(ls -d "$APPDIR"/python/lib/tk[0-9].[0-9]* 2>/dev/null | head -n1)"
 # Started from a file manager there is no terminal: keep the output where the player can find it.
 if [ $# -eq 0 ] && [ ! -t 2 ]; then
     LOGDIR="${DIVINEBLADE_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/DivineBlade}"

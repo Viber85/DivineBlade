@@ -49,7 +49,9 @@ find "$APPDIR/python" -name __pycache__ -prune -exec rm -rf {} +
 install -m 755 "$REPO/packaging/appimage/AppRun" "$APPDIR/AppRun"
 cp "$REPO/packaging/appimage/divineblade.desktop" "$APPDIR/"
 cp "$REPO/packaging/appimage/divineblade.svg" "$APPDIR/"
-ln -s divineblade.svg "$APPDIR/.DirIcon"
+# File managers read .DirIcon as the AppImage's icon, and it must be a PNG.
+rsvg-convert -w 256 -h 256 "$REPO/packaging/appimage/divineblade.svg" -o "$APPDIR/divineblade.png"
+ln -s divineblade.png "$APPDIR/.DirIcon"
 
 du -sh "$APPDIR"/* | sort -h
 ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGETOOL" --no-appstream "$APPDIR" "$OUT"

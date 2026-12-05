@@ -58,8 +58,8 @@ jobs:
       DEPS_DIR: ${{ github.workspace }}/.ci-cache/deps
       LIBXML2_URL: https://download.gnome.org/sources/libxml2/2.9/libxml2-2.9.14.tar.xz
       LIBXML2_SHA256: 60d74a257d1ccec0475e749cba2f21559e48139efba6ff28224357c7c798dfee
-      PBS_URL: https://github.com/astral-sh/python-build-standalone/releases/download/20241016/cpython-3.12.7+20241016-x86_64-unknown-linux-gnu-install_only.tar.gz
-      PBS_SHA256: 43576f7db1033dd57b900307f09c2e86f371152ac8a2607133afa51cbfc36064
+      PBS_URL: https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16+20261201-x86_64-unknown-linux-gnu-install_only.tar.gz
+      PBS_SHA256: ed82eead6b80ced86c75b6c7ecaa204e2dc4cb5b780eea0475f68414595afe55
     steps:
       - uses: actions/checkout@v4
 
@@ -81,7 +81,7 @@ jobs:
       - name: Build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build pkg-config patchelf flex bison libjson-perl spirv-headers \
+          sudo apt-get install -y ninja-build pkg-config patchelf flex bison libjson-perl spirv-headers librsvg2-bin \
             libvulkan-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev \
             libxss-dev libxinerama-dev libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev \
             libegl-dev libgl-dev libgles-dev libdrm-dev libgbm-dev libpulse-dev libasound2-dev \

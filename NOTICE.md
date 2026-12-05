@@ -10,7 +10,7 @@ DivineBlade's own code is MIT (LICENSE). The AppImage also carries:
 | LLVM 22.1.8 (clang, lld, libc++), trimmed from LLVM's release | Apache-2.0 with LLVM exception | `toolchain/llvm/` |
 | libxml2 2.9.14, every option off | MIT | `toolchain/llvm/lib/`, licence in `toolchain/llvm/licenses/libxml2/` |
 | glibc, Linux headers, libgcc from Ubuntu 22.04 (link sysroot only) | LGPL 2.1+ / GPL-2.0 with syscall note / GPL-3.0 with GCC runtime exception | `toolchain/sysroot/` |
-| CPython 3.12 (python-build-standalone), Tcl/Tk | PSF; BSD-style | `python/` |
+| CPython 3.12 (python-build-standalone 20261201), Tcl/Tk 9.0 | PSF; BSD-style | `python/` |
 | capstone, pycryptodome, construct, tabulate, tqdm, cmake, ninja (PyPI) | BSD / BSD+Public Domain / MIT / MIT / MPL-2.0+MIT / BSD-3 / Apache-2.0 | `python/lib/python3.12/site-packages/` |
 
 The build approach (runtime built in CI with a pinned LLVM on the oldest supported glibc; only the game's code
