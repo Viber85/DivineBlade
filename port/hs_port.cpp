@@ -16,6 +16,25 @@
 extern "C" unsigned ppu_boot_frames_presented(void); /* boot_main.cpp: frames shown at a guest flip */
 extern "C" unsigned cellGcm_flip_request_count(void); /* cellGcmSys: flips the guest asked for */
 
+/* The shadow call stack a --shadow-stack lift pushes every lifted function's
+ * guest address onto (ppu_lift.h: DS_FRAME). ps3recomp leaves the storage to
+ * the title. Defined even when DS_NO_SHADOW_STACK compiles the pushes out, so
+ * either build of the lift links. */
+extern "C" {
+__thread unsigned g_ds_sp = 0;
+__thread unsigned g_ds_stk[8192];
+
+/* The guest backtrace of the calling thread, innermost call first. */
+void ds_dump_shadow(void)
+{
+    const unsigned depth = g_ds_sp < 8192u ? g_ds_sp : 8192u;
+    std::fprintf(stderr, "[divineblade] guest backtrace (%u frames%s):\n", g_ds_sp,
+                 g_ds_sp > depth ? ", oldest dropped" : "");
+    for (unsigned i = depth; i > 0 && depth - i < 64; --i)
+        std::fprintf(stderr, "  #%u 0x%08X\n", depth - i, g_ds_stk[i - 1]);
+}
+}
+
 /* The title loads no lifted system PRX of its own: every firmware import is
  * answered by the runtime's HLE modules. */
 extern "C" void ps3_load_prx_modules(void)

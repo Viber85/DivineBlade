@@ -209,6 +209,8 @@ jobs:
             -DSPU_DIR=/nonexistent -DPS3RECOMP_BUILD_DIR="$PWD/out/runtime" \
             -DDIVINEBLADE_VERSION="${{ steps.pin.outputs.version }}"
           ninja -C build-smoke divineblade
+          # A --shadow-stack lift (the game's) needs the title's shadow stack; the smoke lift does not use it.
+          readelf -sW build-smoke/divineblade | grep -E "TLS +GLOBAL.* g_ds_stk$"
           ldd build-smoke/divineblade || true
 
       - name: Boot the smoke title (null renderer)
