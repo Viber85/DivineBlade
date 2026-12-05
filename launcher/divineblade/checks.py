@@ -245,6 +245,9 @@ def run_test(job: Job, settings: Settings, name: str) -> list[Check]:
         for key, label, _ in run.MILESTONES:
             if key in report.reached:
                 checks.append(Check(label, True, f"nakon {report.reached[key]} s"))
+        if report.spu_misses:
+            checks.append(Check("SPU programi bez lifta", None,
+                                f"{len(report.spu_misses)} različitih, spremljeni u {paths.data_dir() / 'spu_misses'}"))
         for line, count in list(report.problems.items())[:10]:
             checks.append(Check("Upozorenje iz loga", None, f"{count}x {line}"))
         write_summary(report.log_path.parent / "summary.json", [c.__dict__ for c in checks])

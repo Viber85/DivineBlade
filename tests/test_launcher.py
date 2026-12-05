@@ -286,3 +286,13 @@ class ExportRuntimeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_logwatcher_spu_miss(tmp_path):
+    from divineblade import run as run_mod
+    report = run_mod.RunReport(log_path=tmp_path / "x.log")
+    watcher = run_mod.LogWatcher(report)
+    for _ in range(3):
+        watcher("[spurs-job] dispatch MISS fp=0x00000000DEADBEEF size=4096 job=0x00001000 (#1)")
+    assert report.spu_misses == {"0x00000000DEADBEEF": 4096}
+    assert report.to_dict()["spu_misses"]

@@ -31,6 +31,8 @@ PROBLEMS = re.compile(
     r"(unimplemented|not implemented|unknown nid|segmentation|access violation|\[crash\]|fatal|abort)", re.I
 )
 ROUTE = re.compile(r"^\[rsx_out\] route (\S+)")
+# An SPU program the lift does not cover yet; the runtime dumps it (SPU_DUMP_MISS).
+SPU_MISS = re.compile(r"dispatch MISS fp=(0x[0-9A-Fa-f]+) size=(\d+)")
 
 
 @dataclass
@@ -40,6 +42,7 @@ class RunReport:
     fps: list = field(default_factory=list)  # (t, fps) per second
     problems: dict = field(default_factory=dict)  # first 200 chars of a line -> count
     route: str = ""
+    spu_misses: dict = field(default_factory=dict)  # fingerprint -> size
     exit_code: int | None = None
     duration: float = 0.0
 
@@ -73,6 +76,7 @@ class RunReport:
             "exit_code": self.exit_code,
             "duration": round(self.duration, 1),
             "fps": self.fps_summary(),
+        "spu_misses": self.spu_misses,
             "problems": dict(sorted(self.problems.items(), key=lambda kv: -kv[1])[:30]),
         }
 
@@ -108,6 +112,12 @@ class LogWatcher:
             if self._steady >= 10:
                 self._reach("steady")
             return
+        m = SPU_MISS.search(line)
+        if m:
+            if m.group(1) not in self.report.spu_misses:
+                self.report.spu_misses[m.group(1)] = int(m.group(2))
+                self.on_event("spu_miss", m.group(1))
+            return
         if PROBLEMS.search(line):
             key = line.strip()[:200]
             self.report.problems[key] = self.report.problems.get(key, 0) + 1
@@ -134,6 +144,9 @@ def game_env(settings: Settings, renderer: str | None = None, stats: bool = True
     # The AppImage's own Python must not leak into the game's environment.
     for key in ("PYTHONHOME", "PYTHONPATH"):
         env.pop(key, None)
+    # Unlifted SPU programs are saved here, for the next lift to pick up.
+    (paths.data_dir() / "spu_misses").mkdir(parents=True, exist_ok=True)
+    env.setdefault("SPU_DUMP_MISS", str(paths.data_dir() / "spu_misses"))
     env.update(settings.extra_env_dict())
     (paths.data_dir() / "state").mkdir(parents=True, exist_ok=True)
     return env
