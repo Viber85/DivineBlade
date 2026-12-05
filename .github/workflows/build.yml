@@ -278,6 +278,19 @@ jobs:
           DIVINEBLADE_GUI_SELFTEST=4 setsid xvfb-run -a ./DivineBlade-x86_64.AppImage < /dev/null > /dev/null 2>&1
           cat "$DIVINEBLADE_DATA/launcher-output.log"
           grep -q "gui selftest ok" "$DIVINEBLADE_DATA/launcher-output.log"
+          # Every start mounts the AppImage somewhere new: a build configured by one start must carry on in the next.
+          ./DivineBlade-x86_64.AppImage setup --eboot "$PWD/rt/ps3recomp/smoke/smoke.elf" --renderer null --jobs 4
+          mkdir -p "$DIVINEBLADE_DATA/work/recomp"
+          cp rt/ps3recomp/smoke/lift/* "$DIVINEBLADE_DATA/work/recomp/"
+          ./DivineBlade-x86_64.AppImage build
+          ./DivineBlade-x86_64.AppImage build | tee build-again.log
+          grep -q "Build: unchanged, skipping." build-again.log
+          # A configuration change reconfigures through the new mount without CMake refusing.
+          python3 -c "import json,sys; p=sys.argv[1]; d=json.load(open(p)); d['optimize']='O2'; json.dump(d, open(p,'w'))" \
+            "$DIVINEBLADE_DATA/settings.json"
+          ./DivineBlade-x86_64.AppImage build
+          ./DivineBlade-x86_64.AppImage run --seconds 60
+          grep -q "\[smoke\] PASS" "$DIVINEBLADE_DATA"/runs/*-play/game.log
 
       - uses: actions/upload-artifact@v4
         with:

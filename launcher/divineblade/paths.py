@@ -22,8 +22,40 @@ APP_NAME = "DivineBlade"
 
 
 def appdir() -> Path | None:
+    """The AppImage's payload, through a stable path (see stable_appdir)."""
     value = os.environ.get("APPDIR")
-    return Path(value) if value else None
+    return stable_appdir(Path(value)) if value else None
+
+
+def stable_appdir(real: Path) -> Path:
+    """A mounted AppImage lives at a new /tmp/.mount_XXXX on every start. The
+    build records the paths it was configured with (CMake's source directory,
+    the compiler, every header), so a moving payload breaks the configured
+    build and makes ninja rebuild everything. The data folder's ``appimage``
+    link points at the payload of the running launcher, and every path the
+    build sees goes through it."""
+    link = data_dir() / "appimage"
+    try:
+        if link.is_symlink() and os.readlink(link) == str(real):
+            return link
+        link.parent.mkdir(parents=True, exist_ok=True)
+        tmp = link.with_name(f".appimage.{os.getpid()}")
+        if tmp.is_symlink() or tmp.exists():
+            tmp.unlink()
+        tmp.symlink_to(real, target_is_directory=True)
+        os.replace(tmp, link)
+        return link
+    except OSError:
+        return real
+
+
+def stable(path) -> str:
+    """A path inside the payload, through the stable link; any other path unchanged."""
+    real = os.environ.get("APPDIR")
+    text = str(path)
+    if real and (text == real or text.startswith(real.rstrip("/") + "/")):
+        return str(stable_appdir(Path(real))) + text[len(real.rstrip("/")):]
+    return text
 
 
 def appimage_file() -> Path | None:
@@ -100,7 +132,7 @@ def bundled_cmake() -> str:
 
         binary = Path(cmake.CMAKE_BIN_DIR) / "cmake"
         if binary.exists():
-            return str(binary)
+            return stable(binary)
     except ImportError:
         pass
     return shutil.which("cmake") or "cmake"
@@ -112,7 +144,7 @@ def bundled_ninja() -> str:
 
         binary = Path(ninja.BIN_DIR) / "ninja"
         if binary.exists():
-            return str(binary)
+            return stable(binary)
     except ImportError:
         pass
     return shutil.which("ninja") or "ninja"
@@ -159,4 +191,4 @@ def python() -> str:
     """The Python that runs ps3recomp's tools: this one (the AppImage's has their packages)."""
     import sys
 
-    return sys.executable
+    return stable(sys.executable)

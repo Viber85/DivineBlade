@@ -171,6 +171,32 @@ class SettingsTests(Temp):
         self.assertEqual(loaded.extra_env_dict(), {"A": "1", "B": "two"})
 
 
+
+class StableAppdirTests(Temp):
+    def test_payload_paths_go_through_the_link(self):
+        from divineblade import paths
+
+        for name in ("mount_a", "mount_b"):
+            (self.dir / name / "app" / "port").mkdir(parents=True)
+            (self.dir / name / "app" / "VERSION").write_text("9.9.9")
+        link = self.dir / "data" / "appimage"
+        with mock.patch.dict(os.environ, {"APPDIR": str(self.dir / "mount_a")}):
+            self.assertEqual(paths.port_dir(), link / "app" / "port")
+            self.assertEqual(os.readlink(link), str(self.dir / "mount_a"))
+            self.assertEqual(paths.stable(self.dir / "mount_a" / "python" / "bin" / "python3"),
+                             str(link / "python" / "bin" / "python3"))
+            self.assertEqual(paths.stable("/usr/bin/cc"), "/usr/bin/cc")
+        with mock.patch.dict(os.environ, {"APPDIR": str(self.dir / "mount_b")}):
+            self.assertEqual(paths.port_dir(), link / "app" / "port")
+            self.assertEqual(os.readlink(link), str(self.dir / "mount_b"))
+
+    def test_cmake_home(self):
+        bdir = self.dir / "b"
+        bdir.mkdir()
+        self.assertIsNone(pipeline.cmake_home(bdir))
+        (bdir / "CMakeCache.txt").write_text("FOO:BOOL=ON\nCMAKE_HOME_DIRECTORY:INTERNAL=/tmp/.mount_x/app/port\n")
+        self.assertEqual(pipeline.cmake_home(bdir), "/tmp/.mount_x/app/port")
+
 class LogWatcherTests(unittest.TestCase):
     def test_milestones_and_fps(self):
         report = run.RunReport(log_path=Path("x"))

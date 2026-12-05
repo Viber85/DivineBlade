@@ -234,6 +234,17 @@ def build_inputs(settings: Settings) -> dict:
     }
 
 
+def cmake_home(bdir: Path) -> str | None:
+    """The source directory a build directory was configured from."""
+    try:
+        for line in (bdir / "CMakeCache.txt").read_text(errors="replace").splitlines():
+            if line.startswith("CMAKE_HOME_DIRECTORY:"):
+                return line.split("=", 1)[1].strip()
+    except OSError:
+        pass
+    return None
+
+
 def build(job: Job, settings: Settings, force: bool = False) -> Path:
     from . import __version__
 
@@ -262,6 +273,12 @@ def build(job: Job, settings: Settings, force: bool = False) -> Path:
     if force or not configured or not cache.exists() or cache.read_text() != fingerprint(configure_args):
         if force or (configured and not cache.exists()):
             shutil.rmtree(bdir, ignore_errors=True)
+        elif configured and cmake_home(bdir) != str(paths.port_dir()):
+            # Configured from another place (an AppImage mount of an older launcher): CMake refuses to
+            # reconfigure, so start the configuration again. The objects stay; ninja decides what to rebuild.
+            job.log(f"Build: configured from {cmake_home(bdir)}, configuring again")
+            (bdir / "CMakeCache.txt").unlink(missing_ok=True)
+            shutil.rmtree(bdir / "CMakeFiles", ignore_errors=True)
         job.progress(0.02, "CMake configure")
         env = dict(os.environ, CFLAGS=tc["cflags"], CXXFLAGS=tc["cxxflags"], LDFLAGS=tc["ldflags"])
         cmd = [
