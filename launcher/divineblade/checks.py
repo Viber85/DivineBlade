@@ -48,14 +48,14 @@ def vulkan_devices() -> list[dict]:
     if rc == -9:  # VK_ERROR_INCOMPATIBLE_DRIVER
         return []
     if rc != 0:
-        raise RuntimeError(f"vkCreateInstance vratio {rc}")
+        raise RuntimeError(f"vkCreateInstance returned {rc}")
     try:
         count = ctypes.c_uint32(0)
         lib.vkEnumeratePhysicalDevices(instance, ctypes.byref(count), None)
         handles = (ctypes.c_void_p * count.value)()
         lib.vkEnumeratePhysicalDevices(instance, ctypes.byref(count), handles)
         devices = []
-        kinds = {0: "ostalo", 1: "integrirani GPU", 2: "zasebni GPU", 3: "virtualni GPU", 4: "CPU (softverski)"}
+        kinds = {0: "other", 1: "integrated GPU", 2: "discrete GPU", 3: "virtual GPU", 4: "CPU (software)"}
         for handle in handles:
             props = ctypes.create_string_buffer(4096)  # VkPhysicalDeviceProperties is under 1 KB
             lib.vkGetPhysicalDeviceProperties(ctypes.c_void_p(handle), props)
@@ -91,10 +91,10 @@ def system_checks() -> list[Check]:
     flags = game.cpu_flags()
     model = next((line.split(":", 1)[1].strip() for line in Path("/proc/cpuinfo").read_text().splitlines()
                   if line.startswith("model name")), platform.processor() or "?") if Path("/proc/cpuinfo").exists() else "?"
-    results.append(Check("Procesor", "sse4_1" in flags,
-                         f"{model}; SSE4.1 {'da' if 'sse4_1' in flags else 'NE (potrebno)'}, AVX2 {'da' if 'avx2' in flags else 'ne'}"))
+    results.append(Check("CPU", "sse4_1" in flags,
+                         f"{model}; SSE4.1 {'yes' if 'sse4_1' in flags else 'NO (required)'}, AVX2 {'yes' if 'avx2' in flags else 'no'}"))
     cores = os.cpu_count() or 0
-    results.append(Check("Jezgre", cores >= 4 or None, f"{cores} logičkih jezgri"))
+    results.append(Check("Cores", cores >= 4 or None, f"{cores} logical cores"))
     mem_total = 0.0
     try:
         for line in Path("/proc/meminfo").read_text().splitlines():
@@ -103,37 +103,37 @@ def system_checks() -> list[Check]:
     except OSError:
         pass
     results.append(Check("RAM", mem_total >= 12 or (None if mem_total >= 8 else False),
-                         f"{mem_total:.1f} GB ukupno, {pipeline.memory_available_gb():.1f} GB slobodno; "
-                         f"build će koristiti {pipeline.default_jobs()} paralelnih poslova"))
+                         f"{mem_total:.1f} GB total, {pipeline.memory_available_gb():.1f} GB free; "
+                         f"the build will use {pipeline.default_jobs()} parallel jobs"))
     data = paths.data_dir()
     data.mkdir(parents=True, exist_ok=True)
     free = shutil.disk_usage(data).free / 1e9
     results.append(Check("Disk", free >= 25 or (None if free >= 12 else False),
-                         f"{free:.0f} GB slobodno u {data} (lift i build trebaju oko 15-25 GB)"))
+                         f"{free:.0f} GB free in {data} (the lift and build need about 15-25 GB)"))
     try:
         devices = vulkan_devices()
         if not devices:
-            results.append(Check("Vulkan", False, "Vulkan loader radi, ali nema nijednog Vulkan drivera/uređaja"))
+            results.append(Check("Vulkan", False, "The Vulkan loader works, but there is no Vulkan driver or device"))
         for dev in devices:
             results.append(Check("Vulkan", dev["api_ok"],
                                  f"{dev['name']} ({dev['type']}), Vulkan {dev['api']}"
-                                 + ("" if dev["api_ok"] else " - novi renderer treba Vulkan 1.3")))
+                                 + ("" if dev["api_ok"] else " - the new renderer needs Vulkan 1.3")))
     except OSError:
-        results.append(Check("Vulkan", False, "Nema libvulkan.so.1 (instaliraj Vulkan driver, npr. mesa-vulkan-drivers)"))
+        results.append(Check("Vulkan", False, "No libvulkan.so.1 (install a Vulkan driver, e.g. mesa-vulkan-drivers)"))
     except Exception as exc:  # noqa: BLE001
-        results.append(Check("Vulkan", False, f"Vulkan greška: {exc}"))
-    session = "Wayland" if os.environ.get("WAYLAND_DISPLAY") else ("X11" if os.environ.get("DISPLAY") else "nema")
+        results.append(Check("Vulkan", False, f"Vulkan error: {exc}"))
+    session = "Wayland" if os.environ.get("WAYLAND_DISPLAY") else ("X11" if os.environ.get("DISPLAY") else "none")
     if os.environ.get("GAMESCOPE_WAYLAND_DISPLAY") or os.environ.get("SteamGamepadUI"):
         session += " (Gamescope)"
-    results.append(Check("Zaslon", session != "nema", f"Sesija: {session}"))
+    results.append(Check("Display", session != "none", f"Session: {session}"))
     pads = gamepads()
-    results.append(Check("Kontroleri", True if pads else None, ", ".join(pads) if pads else "Nijedan kontroler nije pronađen"))
+    results.append(Check("Controllers", True if pads else None, ", ".join(pads) if pads else "No controller found"))
     tc = paths.toolchain()
-    results.append(Check("Kompajler", Path(tc["cc"]).exists() or shutil.which(tc["cc"]) is not None,
-                         f"{tc['cc']} ({'u paketu' if tc['bundled'] else 'sistemski'})"))
+    results.append(Check("Compiler", Path(tc["cc"]).exists() or shutil.which(tc["cc"]) is not None,
+                         f"{tc['cc']} ({'bundled' if tc['bundled'] else 'system'})"))
     for name in ("cmake", "ninja"):
         found = shutil.which(tc[name]) or (Path(tc[name]).exists() and tc[name])
-        results.append(Check(name, bool(found), str(found or "nije pronađen")))
+        results.append(Check(name, bool(found), str(found or "not found")))
     return results
 
 
@@ -143,10 +143,10 @@ def boot_verdict(report: run.RunReport) -> Check:
     reached = report.reached
     if "steady" in reached:
         summary = report.fps_summary(skip_seconds=reached.get("first_frame", 0))
-        return Check("Boot igre", True, f"Igra crta frameove; prosječno {summary.get('avg', 0):.1f} fps")
+        return Check("Game boot", True, f"The game draws frames; {summary.get('avg', 0):.1f} fps on average")
     if "first_frame" in reached:
-        return Check("Boot igre", None, "Igra je počela crtati, ali ne stabilno 10 sekundi")
-    return Check("Boot igre", False, f"Najdalje: {report.furthest()}")
+        return Check("Game boot", None, "The game started drawing, but not steadily for 10 seconds")
+    return Check("Game boot", False, f"Furthest stage: {report.furthest()}")
 
 
 def write_summary(path: Path, data: dict) -> None:
@@ -157,7 +157,7 @@ def renderer_comparison(job: Job, settings: Settings, seconds: int) -> list[dict
     rows = []
     for renderer in ("vulkan", "legacy"):
         job.check_cancel()
-        job.log(f"=== Usporedba renderera: {renderer} ({seconds} s) ===")
+        job.log(f"=== Renderer comparison: {renderer} ({seconds} s) ===")
         report = run.run_game(job, settings, seconds=seconds, renderer=renderer, kind=f"compare-{renderer}")
         summary = report.fps_summary(skip_seconds=report.reached.get("first_frame", 0) + 5)
         rows.append({"renderer": renderer, "route": report.route, "furthest": report.furthest(), **summary})
@@ -202,7 +202,7 @@ def export_diagnostics(job: Job, settings: Settings, runs: int = 3) -> Path:
         launcher_log = paths.data_dir() / "launcher.log"
         if launcher_log.exists():
             zf.write(launcher_log, "launcher.log")
-    job.log(f"Dijagnostika spremljena: {target}")
+    job.log(f"Diagnostics saved: {target}")
     return target
 
 
@@ -217,11 +217,11 @@ def _os_release() -> str:
 
 
 TESTS = {
-    "system": "Provjera sustava (CPU, RAM, disk, Vulkan, kontroleri)",
-    "smoke-null": "Runtime smoke test bez slike",
-    "smoke-vulkan": "Runtime smoke test s Vulkan rendererom (otvara prozor)",
-    "boot": "Boot test igre (zadano trajanje, faze boota i fps)",
-    "compare": "Usporedba renderera Vulkan / Legacy",
+    "system": "System check (CPU, RAM, disk, Vulkan, controllers)",
+    "smoke-null": "Runtime smoke test without a display",
+    "smoke-vulkan": "Runtime smoke test on the Vulkan renderer (opens a window)",
+    "boot": "Game boot test (set duration, boot stages and fps)",
+    "compare": "Renderer comparison, Vulkan / Legacy",
 }
 
 
@@ -232,7 +232,7 @@ def run_test(job: Job, settings: Settings, name: str) -> list[Check]:
         renderer = name.split("-", 1)[1]
         report = run.run_smoke(job, settings, renderer)
         ok = bool(report.reached.get("pass")) and report.exit_code == 0
-        detail = f"route {report.route or '?'}, izlaz {report.exit_code}, log {report.log_path}"
+        detail = f"route {report.route or '?'}, exit {report.exit_code}, log {report.log_path}"
         return [Check(TESTS[name], ok, detail)]
     if name == "boot":
         report = run.run_game(job, settings, seconds=settings.test_seconds, kind="boot-test")
@@ -240,20 +240,20 @@ def run_test(job: Job, settings: Settings, name: str) -> list[Check]:
         summary = report.fps_summary(skip_seconds=report.reached.get("first_frame", 0) + 5)
         if summary:
             checks.append(Check("FPS", None if summary["avg"] < 30 else True,
-                                f"prosjek {summary['avg']:.1f}, medijan {summary['median']:.1f}, "
-                                f"1% najsporijih {summary['low_1pct']:.1f}, raspon {summary['min']:.0f}-{summary['max']:.0f}"))
+                                f"average {summary['avg']:.1f}, median {summary['median']:.1f}, "
+                                f"1% low {summary['low_1pct']:.1f}, range {summary['min']:.0f}-{summary['max']:.0f}"))
         for key, label, _ in run.MILESTONES:
             if key in report.reached:
-                checks.append(Check(label, True, f"nakon {report.reached[key]} s"))
+                checks.append(Check(label, True, f"after {report.reached[key]} s"))
         if report.spu_misses:
-            checks.append(Check("SPU programi bez lifta", None,
-                                f"{len(report.spu_misses)} različitih, spremljeni u {paths.data_dir() / 'spu_misses'}"))
+            checks.append(Check("Unlifted SPU programs", None,
+                                f"{len(report.spu_misses)} distinct, saved to {paths.data_dir() / 'spu_misses'}"))
         for line, count in list(report.problems.items())[:10]:
-            checks.append(Check("Upozorenje iz loga", None, f"{count}x {line}"))
+            checks.append(Check("Log warning", None, f"{count}x {line}"))
         write_summary(report.log_path.parent / "summary.json", [c.__dict__ for c in checks])
         return checks
     if name == "compare":
         rows = renderer_comparison(job, settings, settings.test_seconds)
         return [Check(f"Renderer {r['renderer']}", "avg" in r,
-                      f"{r['furthest']}; prosjek {r.get('avg', 0):.1f} fps, 1% {r.get('low_1pct', 0):.1f}") for r in rows]
-    raise StepFailed(f"Nepoznat test: {name}")
+                      f"{r['furthest']}; average {r.get('avg', 0):.1f} fps, 1% {r.get('low_1pct', 0):.1f}") for r in rows]
+    raise StepFailed(f"Unknown test: {name}")

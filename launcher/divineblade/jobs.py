@@ -106,7 +106,7 @@ class Job:
         if self.cancel_event.is_set():
             raise Cancelled()
         if check and rc != 0:
-            raise StepFailed(f"{Path(str(cmd[0])).name} je završio s greškom (izlazni kod {rc})")
+            raise StepFailed(f"{Path(str(cmd[0])).name} failed (exit code {rc})")
         return rc
 
     @staticmethod

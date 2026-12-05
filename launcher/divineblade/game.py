@@ -52,21 +52,21 @@ def sha256_file(path: Path) -> str:
 def inspect_elf(path: Path) -> ElfInfo:
     path = Path(path)
     if not path.is_file():
-        raise GameError(f"Datoteka ne postoji: {path}")
+        raise GameError(f"File does not exist: {path}")
     with open(path, "rb") as handle:
         head = handle.read(64)
     if head[:4] == b"SCE\x00":
         raise GameError(
-            "Ovo je kriptirani EBOOT.BIN. Dekriptiraj ga u RPCS3 (Utilities > Decrypt PS3 Binaries) "
-            "i odaberi dobiveni EBOOT.ELF."
+            "This is an encrypted EBOOT.BIN. Decrypt it in RPCS3 (Utilities > Decrypt PS3 Binaries) "
+            "and choose the resulting EBOOT.ELF."
         )
     if len(head) < 64 or head[:4] != b"\x7fELF":
-        raise GameError("Datoteka nije ELF.")
+        raise GameError("The file is not an ELF.")
     if head[4] != 2 or head[5] != 2:
-        raise GameError("ELF nije 64-bitni big-endian (nije PS3 PPU program).")
+        raise GameError("The ELF is not 64-bit big-endian (not a PS3 PPU program).")
     machine = struct.unpack_from(">H", head, 18)[0]
     if machine != 21:
-        raise GameError("ELF nije PowerPC64 (nije PS3 PPU program).")
+        raise GameError("The ELF is not PowerPC64 (not a PS3 PPU program).")
     entry = struct.unpack_from(">Q", head, 24)[0]
     digest = sha256_file(path)
     return ElfInfo(path=path, sha256=digest, entry_opd=entry, known=digest == ELF_SHA256)
@@ -76,7 +76,7 @@ def read_param_sfo(path: Path) -> dict:
     """PARAM.SFO's text and integer entries (TITLE_ID, APP_VER, TITLE, ...)."""
     data = Path(path).read_bytes()
     if data[:4] != b"\x00PSF":
-        raise GameError(f"{path} nije PARAM.SFO.")
+        raise GameError(f"{path} is not a PARAM.SFO.")
     key_table, data_table, count = struct.unpack_from("<III", data, 8)
     entries = {}
     for i in range(count):
@@ -97,14 +97,14 @@ def find_game_root(chosen: Path) -> Path:
     for candidate in (chosen, chosen.parent, chosen.parent.parent):
         if (candidate / "PS3_GAME" / "PARAM.SFO").is_file():
             return candidate
-    raise GameError(f"U {chosen} nema PS3_GAME/PARAM.SFO. Odaberi mapu igre (onu u kojoj je PS3_GAME).")
+    raise GameError(f"{chosen} has no PS3_GAME/PARAM.SFO. Choose the game folder (the one containing PS3_GAME).")
 
 
 def check_game_root(root: Path) -> dict:
     sfo = read_param_sfo(Path(root) / "PS3_GAME" / "PARAM.SFO")
     title_id = str(sfo.get("TITLE_ID", ""))
     if title_id != TITLE_ID:
-        raise GameError(f"Ovo je igra {title_id or '?'}, a DivineBlade je za {TITLE_ID} ({TITLE}).")
+        raise GameError(f"This is game {title_id or '?'}; DivineBlade is for {TITLE_ID} ({TITLE}).")
     return sfo
 
 
@@ -143,7 +143,7 @@ def check_update_dir(path: Path) -> dict:
     if path.name == "USRDIR":
         path = path.parent
     if not (path / "USRDIR").is_dir():
-        raise GameError(f"U {path} nema USRDIR. Odaberi mapu {TITLE_ID} iz RPCS3 dev_hdd0/game.")
+        raise GameError(f"{path} has no USRDIR. Choose the {TITLE_ID} folder in RPCS3 dev_hdd0/game.")
     sfo_path = path / "PARAM.SFO"
     return read_param_sfo(sfo_path) if sfo_path.is_file() else {}
 

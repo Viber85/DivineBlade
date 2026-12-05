@@ -65,7 +65,7 @@ def releases(include_prerelease: bool) -> list[Release]:
         with _get(f"{API}/repos/{REPO}/releases?per_page=30") as response:
             data = json.load(response)
     except OSError as exc:
-        raise UpdateError(f"GitHub nije dostupan: {exc}") from exc
+        raise UpdateError(f"GitHub is not reachable: {exc}") from exc
     found = []
     for rel in data:
         if rel.get("draft") or (rel.get("prerelease") and not include_prerelease):
@@ -102,13 +102,13 @@ def can_self_update() -> bool:
 def install(release: Release, progress=lambda fraction, text: None) -> Path:
     target = paths.appimage_file()
     if not target or not target.exists():
-        raise UpdateError("Launcher nije pokrenut iz AppImagea; ažuriraj git checkout (git pull).")
+        raise UpdateError("The launcher is not running from an AppImage; update the git checkout (git pull).")
     if not os.access(target.parent, os.W_OK):
-        raise UpdateError(f"Nema dozvole pisanja u {target.parent}")
+        raise UpdateError(f"No write permission in {target.parent}")
     with _get(release.sha_url) as response:
         expected = response.read().decode().split()[0].lower()
     if not re.fullmatch(r"[0-9a-f]{64}", expected):
-        raise UpdateError("Neispravna .sha256 datoteka u izdanju")
+        raise UpdateError("The release has an invalid .sha256 file")
     part = target.with_name(target.name + ".part")
     digest = hashlib.sha256()
     done = 0
@@ -122,25 +122,25 @@ def install(release: Release, progress=lambda fraction, text: None) -> Path:
             digest.update(block)
             done += len(block)
             if total:
-                progress(done / total, f"Preuzimanje {done >> 20}/{total >> 20} MB")
+                progress(done / total, f"Downloading {done >> 20}/{total >> 20} MB")
     if digest.hexdigest() != expected:
         part.unlink(missing_ok=True)
-        raise UpdateError("SHA-256 preuzete datoteke ne odgovara izdanju; ništa nije promijenjeno")
+        raise UpdateError("The downloaded file's SHA-256 does not match the release; nothing was changed")
     part.chmod(part.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     previous = target.with_name(target.name + ".previous")
     os.replace(target, previous)
     os.replace(part, target)
-    progress(1.0, f"Ažurirano na {release.version}")
+    progress(1.0, f"Updated to {release.version}")
     return target
 
 
 def rollback() -> Path:
     target = paths.appimage_file()
     if not target:
-        raise UpdateError("Launcher nije pokrenut iz AppImagea")
+        raise UpdateError("The launcher is not running from an AppImage")
     previous = target.with_name(target.name + ".previous")
     if not previous.exists():
-        raise UpdateError("Nema prethodne verzije za povratak")
+        raise UpdateError("There is no previous version to roll back to")
     swap = target.with_name(target.name + ".swap")
     os.replace(target, swap)
     os.replace(previous, target)

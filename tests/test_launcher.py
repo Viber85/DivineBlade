@@ -192,12 +192,12 @@ class LogWatcherTests(unittest.TestCase):
         self.assertEqual(report.route, "vulkan")
         for key in ("runner", "elf", "renderer", "guest", "bootcheck", "first_frame", "steady"):
             self.assertIn(key, report.reached, key)
-        self.assertEqual(report.furthest(), "Igra crta 10 s bez prekida")
+        self.assertEqual(report.furthest(), "Game draws for 10 s without a break")
         self.assertEqual(report.problems["[hle] unimplemented NID 0x1234 in cellFoo"], 2)
         summary = report.fps_summary()
         self.assertAlmostEqual(summary["avg"], 30.0)
         self.assertEqual(summary["seconds"], 12)
-        self.assertIn(("milestone", "Prvi frame igre"), events)
+        self.assertIn(("milestone", "First game frame"), events)
 
 
 class UpdaterTests(Temp):

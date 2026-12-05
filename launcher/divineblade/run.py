@@ -15,13 +15,13 @@ from .settings import Settings
 # Boot milestones, in the order a healthy boot reaches them. Each is the first
 # log line matching its pattern.
 MILESTONES = [
-    ("runner", "Pokrenut DivineBlade", re.compile(r"^\[divineblade\] version")),
-    ("elf", "EBOOT učitan", re.compile(r"^\[boot\] VFS root")),
-    ("renderer", "Renderer pokrenut", re.compile(r"^\[rsx_out\] route|^\[rsx\] .*backend init OK")),
-    ("guest", "Glavna nit igre radi", re.compile(r"^\[boot\] MAIN guest thread")),
-    ("bootcheck", "Igra provjerila disk (cellGame BootCheck)", re.compile(r"^\[cellGame\] BootCheck")),
-    ("first_frame", "Prvi frame igre", None),  # from the stats lines: flips > 0
-    ("steady", "Igra crta 10 s bez prekida", None),  # 10 consecutive seconds with frames
+    ("runner", "DivineBlade started", re.compile(r"^\[divineblade\] version")),
+    ("elf", "EBOOT loaded", re.compile(r"^\[boot\] VFS root")),
+    ("renderer", "Renderer started", re.compile(r"^\[rsx_out\] route|^\[rsx\] .*backend init OK")),
+    ("guest", "Game main thread running", re.compile(r"^\[boot\] MAIN guest thread")),
+    ("bootcheck", "Game checked its disc (cellGame BootCheck)", re.compile(r"^\[cellGame\] BootCheck")),
+    ("first_frame", "First game frame", None),  # from the stats lines: flips > 0
+    ("steady", "Game draws for 10 s without a break", None),  # 10 consecutive seconds with frames
 ]
 STATS = re.compile(
     r"^\[divineblade-stats\] t=(?P<t>[\d.]+) flips=(?P<flips>\d+) presented=(?P<presented>\d+) "
@@ -47,7 +47,7 @@ class RunReport:
     duration: float = 0.0
 
     def furthest(self) -> str:
-        last = "nijedna"
+        last = "none"
         for key, label, _ in MILESTONES:
             if key in self.reached:
                 last = label
@@ -185,15 +185,15 @@ def run_game(
     """Start the built game. seconds: stop it after that long (a test); None: until it exits."""
     exe = pipeline.executable()
     if not exe.exists():
-        raise StepFailed("Igra još nije izgrađena (kartica Build).")
+        raise StepFailed("The game is not built yet (Build tab).")
     if not settings.eboot_elf or not Path(settings.eboot_elf).is_file():
-        raise StepFailed("Nije odabran EBOOT.ELF (kartica Igra).")
+        raise StepFailed("No EBOOT.ELF chosen (Game tab).")
     run_dir = new_run_dir(kind)
     report = RunReport(log_path=run_dir / "game.log")
     watcher = LogWatcher(report, on_event)
     env = game_env(settings, renderer)
     start = time.monotonic()
-    job.log(f"Pokrećem igru ({env['RSX_BACKEND']}, {env['RSX_W']}x{env['RSX_H']}), log: {report.log_path}")
+    job.log(f"Starting the game ({env['RSX_BACKEND']}, {env['RSX_W']}x{env['RSX_H']}), log: {report.log_path}")
     with open(report.log_path, "w", encoding="utf-8", errors="replace") as log:
         def on_line(line: str) -> None:
             log.write(line + "\n")
@@ -220,7 +220,7 @@ def smoke_binary() -> tuple[Path, Path] | None:
 def run_smoke(job: Job, settings: Settings, renderer: str) -> RunReport:
     found = smoke_binary()
     if not found:
-        raise StepFailed("Smoke program nije u ovom paketu (dolazi s AppImageom).")
+        raise StepFailed("The smoke program is not in this package (it ships with the AppImage).")
     exe, elf = found
     run_dir = new_run_dir(f"smoke-{renderer}")
     report = RunReport(log_path=run_dir / "smoke.log")

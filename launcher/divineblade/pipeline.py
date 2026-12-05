@@ -33,7 +33,7 @@ def read_pin(root: Path | None = None) -> dict:
             key, value = line.split("=", 1)
             pin[key.strip()] = value.strip()
     if not re.fullmatch(r"[0-9a-f]{40}", pin.get("commit", "")):
-        raise StepFailed("ps3recomp.pin nema ispravan commit")
+        raise StepFailed("ps3recomp.pin has no valid commit")
     return pin
 
 
@@ -67,17 +67,17 @@ def ensure_ps3recomp(job: Job) -> Path:
     shipped = target / "DIVINEBLADE_PIN"
     if shipped.exists():
         if shipped.read_text().strip() != pin["commit"]:
-            raise StepFailed("ps3recomp u AppImageu nije s commita iz ps3recomp.pin")
+            raise StepFailed("The ps3recomp in the AppImage is not from the commit in ps3recomp.pin")
         return target
     if (target / ".git").exists():
         head = subprocess.run(["git", "-C", str(target), "rev-parse", "HEAD"], capture_output=True, text=True)
         if head.stdout.strip() == pin["commit"]:
             return target
-        job.log(f"ps3recomp: prebacujem na pinani commit {pin['commit'][:12]}")
+        job.log(f"ps3recomp: checking out the pinned commit {pin['commit'][:12]}")
         job.run(["git", "-C", target, "fetch", "--filter=blob:none", "origin", pin["commit"]])
         job.run(["git", "-C", target, "checkout", "--detach", pin["commit"]])
         return target
-    job.log(f"ps3recomp: kloniram {pin['repo']} @ {pin['commit'][:12]}")
+    job.log(f"ps3recomp: cloning {pin['repo']} @ {pin['commit'][:12]}")
     target.parent.mkdir(parents=True, exist_ok=True)
     job.run(["git", "clone", "--filter=blob:none", "--no-checkout", pin["repo"], target])
     job.run(["git", "-C", target, "checkout", "--detach", pin["commit"]])
@@ -102,12 +102,12 @@ def lift_inputs(settings: Settings, elf: game.ElfInfo) -> dict:
 
 def checked_elf(settings: Settings, job: Job) -> game.ElfInfo:
     if not settings.eboot_elf:
-        raise StepFailed("Nije odabran EBOOT.ELF (kartica Igra).")
+        raise StepFailed("No EBOOT.ELF chosen (Game tab).")
     elf = game.inspect_elf(Path(settings.eboot_elf))
     if not elf.known:
         job.log(
-            f"UPOZORENJE: SHA-256 {elf.sha256} nije poznata verzija ({game.TITLE_ID} {game.APP_VER}). "
-            "Nastavljam, ali port je napravljen za točno tu verziju."
+            f"WARNING: SHA-256 {elf.sha256} is not the known version ({game.TITLE_ID} {game.APP_VER}). "
+            "Continuing, but the port is made for exactly that version."
         )
     return elf
 
@@ -119,7 +119,7 @@ def lift_ppu(job: Job, settings: Settings, force: bool = False) -> Path:
     st = stamp("lift-ppu")
     inputs = lift_inputs(settings, elf)
     if not force and st.matches(inputs) and (out / "ppu_recomp.h").exists():
-        job.log("Lift PPU: nepromijenjen, preskačem.")
+        job.log("Lift PPU: unchanged, skipping.")
         return out
     st.clear()
     loader = paths.work_dir() / "loader"
@@ -128,15 +128,15 @@ def lift_ppu(job: Job, settings: Settings, force: bool = False) -> Path:
         shutil.rmtree(d, ignore_errors=True)
         d.mkdir(parents=True)
 
-    job.progress(0.05, "Analiza ELF-a (ppu_loader)")
+    job.progress(0.05, "Analysing the ELF (ppu_loader)")
     job.run(tool(ps3recomp, "ppu_loader.py") + [elf.path, "-o", loader])
     name = elf.path.stem
     functions = loader / f"{name}.functions.json"
     imports = loader / f"{name}.imports.json"
     if not functions.exists() or not imports.exists():
-        raise StepFailed("ppu_loader nije napisao functions/imports JSON")
+        raise StepFailed("ppu_loader did not write the functions/imports JSON")
 
-    job.progress(0.15, "Prevođenje PPU koda u C++ (ppu_lifter)")
+    job.progress(0.15, "Translating PPU code to C++ (ppu_lifter)")
     opts = game.LIFT_OPTIONS
     cmd = tool(ps3recomp, "ppu_lifter.py") + [
         elf.path,
@@ -155,16 +155,16 @@ def lift_ppu(job: Job, settings: Settings, force: bool = False) -> Path:
         cmd += ["--insn-hooks", ",".join(opts["insn_hooks"])]
     job.run(cmd)
 
-    job.progress(0.9, "Tablica HLE NID-ova")
+    job.progress(0.9, "HLE NID table")
     job.run(tool(ps3recomp, "gen_hle_nids.py") + ["--all", "--out", staging / "hle_nid_table.cpp"])
     if not (staging / "ppu_recomp.h").exists():
-        raise StepFailed("Lifter nije napisao ppu_recomp.h")
+        raise StepFailed("The lifter did not write ppu_recomp.h")
 
     shutil.rmtree(out, ignore_errors=True)
     staging.rename(out)
     chunks = len(list(out.glob("*.cpp"))) + len(list(out.glob("*.c")))
     st.write(inputs, files=chunks)
-    job.progress(1.0, f"Lift PPU gotov ({chunks} datoteka)")
+    job.progress(1.0, f"Lift PPU done ({chunks} files)")
     return out
 
 
@@ -177,7 +177,7 @@ def lift_spu(job: Job, settings: Settings, force: bool = False) -> Path:
     st = stamp("lift-spu")
     inputs = {"pipeline": PIPELINE_VERSION, "elf": elf.sha256, "ps3recomp": read_pin()["commit"]}
     if not force and st.matches(inputs) and out.exists():
-        job.log("Lift SPU: nepromijenjen, preskačem.")
+        job.log("Lift SPU: unchanged, skipping.")
         return out
     st.clear()
     images = paths.work_dir() / "spu_images"
@@ -185,12 +185,12 @@ def lift_spu(job: Job, settings: Settings, force: bool = False) -> Path:
     for d in (images, staging):
         shutil.rmtree(d, ignore_errors=True)
         d.mkdir(parents=True)
-    job.progress(0.1, "Izdvajanje SPU programa iz EBOOT-a")
+    job.progress(0.1, "Extracting SPU programs from the EBOOT")
     job.run(tool(ps3recomp, "extract_spu_images.py") + [elf.path, "--output", images])
     count = len(list(images.glob("*.elf")))
-    job.log(f"SPU programa pronađeno: {count}")
+    job.log(f"SPU programs found: {count}")
     if count:
-        job.progress(0.3, f"Prevođenje {count} SPU programa (spu_lifter)")
+        job.progress(0.3, f"Translating {count} SPU programs (spu_lifter)")
         job.run(tool(ps3recomp, "build_spu_workloads.py") + [
             "--images", images,
             "--lifted", staging,
@@ -202,7 +202,7 @@ def lift_spu(job: Job, settings: Settings, force: bool = False) -> Path:
     shutil.rmtree(out, ignore_errors=True)
     staging.rename(out)
     st.write(inputs, images=count)
-    job.progress(1.0, f"Lift SPU gotov ({count} programa)")
+    job.progress(1.0, f"Lift SPU done ({count} programs)")
     return out
 
 
@@ -240,11 +240,11 @@ def build(job: Job, settings: Settings, force: bool = False) -> Path:
     ps3recomp = ensure_ps3recomp(job)
     recomp = paths.work_dir() / "recomp"
     if not (recomp / "ppu_recomp.h").exists():
-        raise StepFailed("Nema lifta PPU-a: prvo pokreni Lift PPU.")
+        raise StepFailed("There is no PPU lift: run Lift PPU first.")
     st = stamp("build")
     inputs = build_inputs(settings)
     if not force and st.matches(inputs) and executable().exists():
-        job.log("Build: nepromijenjen, preskačem.")
+        job.log("Build: unchanged, skipping.")
         return executable()
     st.clear()
     tc = paths.toolchain()
@@ -262,7 +262,7 @@ def build(job: Job, settings: Settings, force: bool = False) -> Path:
     if force or not configured or not cache.exists() or cache.read_text() != fingerprint(configure_args):
         if force or (configured and not cache.exists()):
             shutil.rmtree(bdir, ignore_errors=True)
-        job.progress(0.02, "CMake konfiguracija")
+        job.progress(0.02, "CMake configure")
         env = dict(os.environ, CFLAGS=tc["cflags"], CXXFLAGS=tc["cxxflags"], LDFLAGS=tc["ldflags"])
         cmd = [
             tc["cmake"], "-S", paths.port_dir(), "-B", bdir, "-G", "Ninja",
@@ -285,19 +285,19 @@ def build(job: Job, settings: Settings, force: bool = False) -> Path:
         cache.write_text(fingerprint(configure_args))
 
     jobs = settings.build_jobs or default_jobs()
-    job.log(f"Build: {jobs} paralelnih poslova (slobodno {memory_available_gb():.1f} GB RAM-a)")
+    job.log(f"Build: {jobs} parallel jobs ({memory_available_gb():.1f} GB of RAM free)")
 
     def on_line(line: str) -> None:
         m = NINJA_PROGRESS.match(line)
         if m:
             done, total = int(m.group(1)), int(m.group(2))
-            job.progress(0.05 + 0.95 * done / max(total, 1), f"Prevođenje {done}/{total}")
+            job.progress(0.05 + 0.95 * done / max(total, 1), f"Compiling {done}/{total}")
 
     job.run([tc["cmake"], "--build", bdir, "--target", "divineblade", "--", f"-j{jobs}"], on_line=on_line)
     if not executable().exists():
-        raise StepFailed("Build je prošao, ali nema izvršne datoteke divineblade")
+        raise StepFailed("The build succeeded, but there is no divineblade executable")
     st.write(inputs)
-    job.progress(1.0, "Build gotov")
+    job.progress(1.0, "Build done")
     return executable()
 
 

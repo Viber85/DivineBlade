@@ -18,10 +18,10 @@ def _job() -> Job:
 
 def cmd_status(settings: Settings, args) -> int:
     print(f"DivineBlade {__version__}")
-    print(f"Podaci:      {paths.data_dir()}")
+    print(f"Data:        {paths.data_dir()}")
     print(f"ps3recomp:   {pipeline.read_pin()['commit'][:12]} ({paths.ps3recomp_dir()})")
-    print(f"Runtime:     {paths.runtime_build_dir() or 'gradi se iz izvora'}")
-    print(f"Igra:        {settings.game_root or '-'}")
+    print(f"Runtime:     {paths.runtime_build_dir() or 'built from source'}")
+    print(f"Game:        {settings.game_root or '-'}")
     print(f"Update:      {settings.update_dir or '-'}")
     print(f"EBOOT.ELF:   {settings.eboot_elf or '-'}")
     for step, state in pipeline.status(settings).items():
@@ -34,24 +34,24 @@ def cmd_setup(settings: Settings, args) -> int:
         root = game.find_game_root(Path(args.game).expanduser())
         sfo = game.check_game_root(root)
         settings.game_root = str(root)
-        print(f"Igra: {sfo.get('TITLE', '?')} {sfo.get('TITLE_ID')} {sfo.get('APP_VER', '')} u {root}")
+        print(f"Game: {sfo.get('TITLE', '?')} {sfo.get('TITLE_ID')} {sfo.get('APP_VER', '')} in {root}")
     if args.update:
         update = Path(args.update).expanduser()
         sfo = game.check_update_dir(update)
         settings.update_dir = str(update.parent if update.name == "USRDIR" else update)
-        print(f"Update: {sfo.get('APP_VER', '?')} u {settings.update_dir}")
+        print(f"Update: {sfo.get('APP_VER', '?')} in {settings.update_dir}")
         found = game.find_decrypted_eboot(Path(settings.update_dir))
         if found and not args.eboot:
             args.eboot = str(found)
     elif not settings.update_dir:
         for candidate in game.find_update_dirs():
             settings.update_dir = str(candidate)
-            print(f"Update pronađen: {candidate}")
+            print(f"Update found: {candidate}")
             break
     if args.eboot:
         info = game.inspect_elf(Path(args.eboot).expanduser())
         settings.eboot_elf = str(info.path.resolve())
-        print(f"EBOOT.ELF: {info.sha256} ({'poznata verzija' if info.known else 'NEPOZNATA verzija'})")
+        print(f"EBOOT.ELF: {info.sha256} ({'known version' if info.known else 'UNKNOWN version'})")
     for key in ("renderer", "resolution"):
         if getattr(args, key):
             setattr(settings, key, getattr(args, key))
@@ -76,7 +76,7 @@ def cmd_step(settings: Settings, args) -> int:
 def cmd_run(settings: Settings, args) -> int:
     job = _job()
     report = run.run_game(job, settings, seconds=args.seconds, renderer=args.renderer)
-    print(f"Najdalje: {report.furthest()}; fps: {report.fps_summary()}")
+    print(f"Furthest stage: {report.furthest()}; fps: {report.fps_summary()}")
     return 0 if report.exit_code in (0, None, -15) else 1
 
 
@@ -96,17 +96,17 @@ def cmd_test(settings: Settings, args) -> int:
 
 def cmd_update(settings: Settings, args) -> int:
     if args.rollback:
-        print(f"Vraćeno: {updater.rollback()}")
+        print(f"Rolled back: {updater.rollback()}")
         return 0
     release = updater.check(args.channel or settings.update_channel)
     if not release:
-        print(f"Nema novije verzije (trenutna {__version__}).")
+        print(f"No newer version (current {__version__}).")
         return 0
-    print(f"Nova verzija: {release.version}\n{release.notes}")
+    print(f"New version: {release.version}\n{release.notes}")
     if args.check:
         return 0
     updater.install(release, lambda f, text: print(f"[{f * 100:5.1f}%] {text}", flush=True))
-    print("Ažurirano. Pokreni DivineBlade ponovno.")
+    print("Updated. Start DivineBlade again.")
     return 0
 
 
@@ -119,30 +119,30 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="divineblade", description="DivineBlade: Heavenly Sword PC port")
     parser.add_argument("--version", action="version", version=__version__)
     sub = parser.add_subparsers(dest="command")
-    sub.add_parser("gui", help="grafički launcher (zadano)")
-    sub.add_parser("status", help="stanje igre, lifta i builda")
-    p = sub.add_parser("setup", help="odaberi datoteke igre i postavke")
-    p.add_argument("--game", help="mapa igre (s PS3_GAME)")
-    p.add_argument("--eboot", help="dekriptirani EBOOT.ELF")
-    p.add_argument("--update", help="instalirani update 1.10 (RPCS3 dev_hdd0/game/BCES00078)")
+    sub.add_parser("gui", help="graphical launcher (default)")
+    sub.add_parser("status", help="state of the game files, lift and build")
+    p = sub.add_parser("setup", help="choose the game files and settings")
+    p.add_argument("--game", help="game folder (with PS3_GAME)")
+    p.add_argument("--eboot", help="decrypted EBOOT.ELF")
+    p.add_argument("--update", help="installed 1.10 update (RPCS3 dev_hdd0/game/BCES00078)")
     p.add_argument("--renderer", choices=list(RENDERERS))
     p.add_argument("--resolution")
     p.add_argument("--jobs", type=int)
     for step in ("lift-ppu", "lift-spu", "build", "all"):
-        p = sub.add_parser(step, help={"all": "lift + build, preskače nepromijenjeno"}.get(step, step))
-        p.add_argument("--force", action="store_true", help="ponovi i ako se ništa nije promijenilo")
+        p = sub.add_parser(step, help={"all": "lift + build, skipping what has not changed"}.get(step, step))
+        p.add_argument("--force", action="store_true", help="run again even if nothing changed")
         p.set_defaults(step=step)
-    p = sub.add_parser("run", help="pokreni igru")
+    p = sub.add_parser("run", help="run the game")
     p.add_argument("--renderer", choices=list(RENDERERS))
-    p.add_argument("--seconds", type=float, help="zaustavi nakon toliko sekundi")
-    p = sub.add_parser("test", help="pokreni testove")
+    p.add_argument("--seconds", type=float, help="stop after this many seconds")
+    p = sub.add_parser("test", help="run tests")
     p.add_argument("names", nargs="+", choices=list(checks.TESTS))
     p.add_argument("--seconds", type=int)
-    p = sub.add_parser("update", help="provjeri i instaliraj novu verziju AppImagea")
-    p.add_argument("--check", action="store_true", help="samo provjeri")
+    p = sub.add_parser("update", help="check for and install a new AppImage version")
+    p.add_argument("--check", action="store_true", help="only check")
     p.add_argument("--channel", choices=["stable", "prerelease"])
-    p.add_argument("--rollback", action="store_true", help="vrati prethodnu verziju")
-    sub.add_parser("export", help="spremi dijagnostiku u zip")
+    p.add_argument("--rollback", action="store_true", help="roll back to the previous version")
+    sub.add_parser("export", help="save diagnostics to a zip")
     args = parser.parse_args(argv)
 
     if args.command in (None, "gui"):
@@ -158,10 +158,10 @@ def main(argv=None) -> int:
         handler = handlers.get(args.command, cmd_step)
         return handler(settings, args)
     except (StepFailed, game.GameError, updater.UpdateError) as exc:
-        print(f"GREŠKA: {exc}", file=sys.stderr)
+        print(f"ERROR: {exc}", file=sys.stderr)
         return 1
     except Cancelled:
-        print("Prekinuto.", file=sys.stderr)
+        print("Cancelled.", file=sys.stderr)
         return 130
     except KeyboardInterrupt:
         return 130

@@ -16,7 +16,7 @@ from .settings import CHANNELS, RENDERERS, RESOLUTIONS, Settings
 
 BG, PANEL, FG, MUTED, ACCENT = "#15181e", "#1e232b", "#e6e1d8", "#9aa3ad", "#d9b47c"
 OK_FG, WARN_FG, BAD_FG = "#7fc97f", "#e6c35c", "#e07a6f"
-STATE_TEXT = {"ok": ("gotovo", OK_FG), "stale": ("treba ponoviti", WARN_FG), "missing": ("nije napravljeno", MUTED)}
+STATE_TEXT = {"ok": ("done", OK_FG), "stale": ("needs a re-run", WARN_FG), "missing": ("not done", MUTED)}
 
 
 class App:
@@ -41,8 +41,8 @@ class App:
 
         self.notebook = ttk.Notebook(root)
         self.pages = {}
-        for key, title in (("home", "Početna"), ("game", "Igra"), ("build", "Build"), ("play", "Pokreni"),
-                           ("tests", "Testovi"), ("update", "Ažuriranje")):
+        for key, title in (("home", "Home"), ("game", "Game"), ("build", "Build"), ("play", "Run"),
+                           ("tests", "Tests"), ("update", "Update")):
             frame = ttk.Frame(self.notebook, padding=16)
             self.notebook.add(frame, text=title)
             self.pages[key] = frame
@@ -59,11 +59,11 @@ class App:
         self.progress.pack(fill="x")
         row = ttk.Frame(footer)
         row.pack(fill="x", pady=(4, 0))
-        self.status_var = tk.StringVar(value="Spreman.")
+        self.status_var = tk.StringVar(value="Ready.")
         ttk.Label(row, textvariable=self.status_var).pack(side="left")
-        self.cancel_button = ttk.Button(row, text="Prekini", command=self.cancel, state="disabled")
+        self.cancel_button = ttk.Button(row, text="Cancel", command=self.cancel, state="disabled")
         self.cancel_button.pack(side="right")
-        self.log_toggle = ttk.Button(row, text="Prikaži log", command=self.toggle_log)
+        self.log_toggle = ttk.Button(row, text="Show log", command=self.toggle_log)
         self.log_toggle.pack(side="right", padx=6)
         self.log_frame = ttk.Frame(root, padding=(10, 0, 10, 10))
         self.log_text = tk.Text(self.log_frame, height=12, bg="#0e1014", fg=FG, insertbackground=FG,
@@ -126,70 +126,70 @@ class App:
     # --- pages ---------------------------------------------------------------
     def _home(self) -> None:
         page = self.pages["home"]
-        ttk.Label(page, text="Stanje", style="H.TLabel").pack(anchor="w")
+        ttk.Label(page, text="Status", style="H.TLabel").pack(anchor="w")
         self.home_rows = {}
         grid = ttk.Frame(page)
         grid.pack(fill="x", pady=8)
-        for i, (key, label) in enumerate((("game", "Datoteke igre"), ("lift-ppu", "Lift PPU koda"),
-                                          ("lift-spu", "Lift SPU programa"), ("build", "Build igre"))):
+        for i, (key, label) in enumerate((("game", "Game files"), ("lift-ppu", "PPU code lift"),
+                                          ("lift-spu", "SPU program lift"), ("build", "Game build"))):
             ttk.Label(grid, text=label, width=22).grid(row=i, column=0, sticky="w", pady=3)
             value = ttk.Label(grid, text="")
             value.grid(row=i, column=1, sticky="w")
             self.home_rows[key] = value
         buttons = ttk.Frame(page)
         buttons.pack(fill="x", pady=16)
-        self.prepare_button = ttk.Button(buttons, text="Pripremi igru (lift + build)", style="Big.TButton",
+        self.prepare_button = ttk.Button(buttons, text="Prepare game (lift + build)", style="Big.TButton",
                                          command=lambda: self.start("all", self._do_all))
         self.prepare_button.pack(side="left")
-        self.play_button = ttk.Button(buttons, text="Igraj", style="Big.TButton", command=self.play)
+        self.play_button = ttk.Button(buttons, text="Play", style="Big.TButton", command=self.play)
         self.play_button.pack(side="left", padx=10)
         ttk.Label(page, text=(
-            "Prvi put: na kartici Igra odaberi mapu igre i dekriptirani EBOOT.ELF, pa „Pripremi igru”.\n"
-            "Lift i build rade se jednom; nakon ažuriranja ponavljaju se samo koraci koji su se promijenili."),
+            "First time: on the Game tab choose the game folder, the 1.10 update and the decrypted EBOOT.ELF, then \"Prepare game\".\n"
+            "The lift and build run once; after an update only the steps whose inputs changed run again."),
             style="Hint.TLabel", justify="left").pack(anchor="w")
         self.home_fps = ttk.Label(page, text="", style="H.TLabel")
         self.home_fps.pack(anchor="w", pady=10)
 
     def _game(self) -> None:
         page = self.pages["game"]
-        c = self.card(page, "Mapa igre (ona u kojoj je PS3_GAME)")
+        c = self.card(page, "Game folder (the one containing PS3_GAME)")
         self.game_var = tk.StringVar(value=self.settings.game_root)
         row = ttk.Frame(c, style="Card.TFrame")
         row.pack(fill="x", pady=6)
         ttk.Entry(row, textvariable=self.game_var).pack(side="left", fill="x", expand=True)
-        ttk.Button(row, text="Odaberi…", command=self.pick_game).pack(side="left", padx=6)
+        ttk.Button(row, text="Choose…", command=self.pick_game).pack(side="left", padx=6)
         self.game_info = ttk.Label(c, text="", style="Card.TLabel")
         self.game_info.pack(anchor="w")
 
-        c = self.card(page, f"Instalirani update 1.10 (RPCS3: dev_hdd0/game/{game.TITLE_ID})")
+        c = self.card(page, f"Installed 1.10 update (RPCS3: dev_hdd0/game/{game.TITLE_ID})")
         self.update_var = tk.StringVar(value=self.settings.update_dir)
         row = ttk.Frame(c, style="Card.TFrame")
         row.pack(fill="x", pady=6)
         ttk.Entry(row, textvariable=self.update_var).pack(side="left", fill="x", expand=True)
-        ttk.Button(row, text="Pronađi", command=self.find_update).pack(side="left", padx=6)
-        ttk.Button(row, text="Odaberi…", command=self.pick_update).pack(side="left")
+        ttk.Button(row, text="Find", command=self.find_update).pack(side="left", padx=6)
+        ttk.Button(row, text="Choose…", command=self.pick_update).pack(side="left")
         self.update_info = ttk.Label(c, text="", style="Card.TLabel", wraplength=900, justify="left")
         self.update_info.pack(anchor="w")
 
-        c = self.card(page, "Dekriptirani EBOOT.ELF (verzija 1.10)")
+        c = self.card(page, "Decrypted EBOOT.ELF (version 1.10)")
         self.elf_var = tk.StringVar(value=self.settings.eboot_elf)
         row = ttk.Frame(c, style="Card.TFrame")
         row.pack(fill="x", pady=6)
         ttk.Entry(row, textvariable=self.elf_var).pack(side="left", fill="x", expand=True)
-        ttk.Button(row, text="Odaberi…", command=self.pick_elf).pack(side="left", padx=6)
+        ttk.Button(row, text="Choose…", command=self.pick_elf).pack(side="left", padx=6)
         self.elf_info = ttk.Label(c, text="", style="Card.TLabel", wraplength=900, justify="left")
         self.elf_info.pack(anchor="w")
         ttk.Label(c, text=(
-            "EBOOT.BIN iz igre je kriptiran. U RPCS3: Utilities > Decrypt PS3 Binaries, odaberi EBOOT.BIN iz "
-            f"update-a 1.10 ({game.TITLE_ID}). Datoteke igre nikad ne napuštaju ovo računalo."),
+            "The game's EBOOT.BIN is encrypted. In RPCS3: Utilities > Decrypt PS3 Binaries, choose the EBOOT.BIN of "
+            f"the 1.10 update ({game.TITLE_ID}). The game's files never leave this computer."),
             style="Card.TLabel", foreground=MUTED, wraplength=900, justify="left").pack(anchor="w", pady=(6, 0))
-        ttk.Button(page, text="Provjeri i spremi", command=self.save_game).pack(anchor="w")
+        ttk.Button(page, text="Check and save", command=self.save_game).pack(anchor="w")
 
     def _build(self) -> None:
         page = self.pages["build"]
-        c = self.card(page, "Koraci")
+        c = self.card(page, "Steps")
         for label, key, fn in (("Lift PPU", "lift-ppu", pipeline.lift_ppu), ("Lift SPU", "lift-spu", pipeline.lift_spu),
-                               ("Build", "build", pipeline.build), ("Sve redom", "all", pipeline.build_all)):
+                               ("Build", "build", pipeline.build), ("All in order", "all", pipeline.build_all)):
             row = ttk.Frame(c, style="Card.TFrame")
             row.pack(fill="x", pady=3)
             ttk.Button(row, text=label, width=16,
@@ -200,75 +200,75 @@ class App:
             if key in self.home_rows:
                 setattr(self, f"build_state_{key.replace('-', '_')}", state)
         self.force_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(c, text="Ponovi i ako se ništa nije promijenilo", variable=self.force_var, style="Card.TCheckbutton").pack(anchor="w", pady=(8, 0))
+        ttk.Checkbutton(c, text="Run again even if nothing changed", variable=self.force_var, style="Card.TCheckbutton").pack(anchor="w", pady=(8, 0))
 
-        c = self.card(page, "Postavke builda")
+        c = self.card(page, "Build settings")
         grid = ttk.Frame(c, style="Card.TFrame")
         grid.pack(fill="x")
-        ttk.Label(grid, text="Paralelni poslovi (0 = auto)", style="Card.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(grid, text="Parallel jobs (0 = auto)", style="Card.TLabel").grid(row=0, column=0, sticky="w")
         self.jobs_var = tk.IntVar(value=self.settings.build_jobs)
         ttk.Spinbox(grid, from_=0, to=64, textvariable=self.jobs_var, width=6).grid(row=0, column=1, sticky="w", padx=8)
         self.jobs_hint = ttk.Label(grid, text="", style="Card.TLabel", foreground=MUTED)
         self.jobs_hint.grid(row=0, column=2, sticky="w")
-        ttk.Label(grid, text="Optimizacija lifta", style="Card.TLabel").grid(row=1, column=0, sticky="w", pady=4)
+        ttk.Label(grid, text="Lift optimization", style="Card.TLabel").grid(row=1, column=0, sticky="w", pady=4)
         self.opt_var = tk.StringVar(value=self.settings.optimize)
         ttk.Combobox(grid, textvariable=self.opt_var, values=["O1", "O2"], width=6, state="readonly"
                      ).grid(row=1, column=1, sticky="w", padx=8)
-        ttk.Label(grid, text="O2 je brži u igri, ali build traje dulje i treba više RAM-a", style="Card.TLabel",
+        ttk.Label(grid, text="O2 is faster in game, but the build takes longer and needs more RAM", style="Card.TLabel",
                   foreground=MUTED).grid(row=1, column=2, sticky="w")
         self.shadow_var = tk.BooleanVar(value=self.settings.shadow_stack)
-        ttk.Checkbutton(grid, text="Backtrace igre kod rušenja (shadow stack; malo sporije)",
+        ttk.Checkbutton(grid, text="Game backtraces on crashes (shadow stack; slightly slower)",
                         variable=self.shadow_var, style="Card.TCheckbutton").grid(row=2, column=0, columnspan=3, sticky="w", pady=4)
-        ttk.Button(c, text="Spremi postavke", command=self.save_build_settings).pack(anchor="w", pady=(6, 0))
+        ttk.Button(c, text="Save settings", command=self.save_build_settings).pack(anchor="w", pady=(6, 0))
 
     def _play(self) -> None:
         page = self.pages["play"]
-        c = self.card(page, "Grafika")
+        c = self.card(page, "Graphics")
         grid = ttk.Frame(c, style="Card.TFrame")
         grid.pack(fill="x")
         ttk.Label(grid, text="Renderer", style="Card.TLabel").grid(row=0, column=0, sticky="w")
         self.renderer_var = tk.StringVar(value=RENDERERS.get(self.settings.renderer, RENDERERS["vulkan"]))
         ttk.Combobox(grid, textvariable=self.renderer_var, values=list(RENDERERS.values()), width=48,
                      state="readonly").grid(row=0, column=1, sticky="w", padx=8, pady=3)
-        ttk.Label(grid, text="Rezolucija", style="Card.TLabel").grid(row=1, column=0, sticky="w")
+        ttk.Label(grid, text="Resolution", style="Card.TLabel").grid(row=1, column=0, sticky="w")
         self.res_var = tk.StringVar(value=self.settings.resolution)
         ttk.Combobox(grid, textvariable=self.res_var, values=RESOLUTIONS, width=12).grid(row=1, column=1, sticky="w", padx=8, pady=3)
         self.fullscreen_var = tk.BooleanVar(value=self.settings.fullscreen)
-        ttk.Checkbutton(grid, text="Cijeli zaslon", variable=self.fullscreen_var, style="Card.TCheckbutton").grid(row=2, column=1, sticky="w", padx=8)
+        ttk.Checkbutton(grid, text="Fullscreen", variable=self.fullscreen_var, style="Card.TCheckbutton").grid(row=2, column=1, sticky="w", padx=8)
 
-        c = self.card(page, "Napredno: dodatne varijable okruženja za igru (KLJUČ=VRIJEDNOST, jedna po retku)")
+        c = self.card(page, "Advanced: extra environment variables for the game (KEY=VALUE, one per line)")
         self.env_text = tk.Text(c, height=5, bg=BG, fg=FG, insertbackground=FG, relief="flat", font=("monospace", 9))
         self.env_text.insert("1.0", self.settings.extra_env)
         self.env_text.pack(fill="x", pady=6)
         row = ttk.Frame(page)
         row.pack(fill="x", pady=6)
-        ttk.Button(row, text="Spremi", command=self.save_play_settings).pack(side="left")
-        ttk.Button(row, text="Igraj", style="Big.TButton", command=self.play).pack(side="left", padx=10)
-        ttk.Button(row, text="Otvori mapu s logovima", command=lambda: self.open_folder(paths.runs_dir())).pack(side="left")
+        ttk.Button(row, text="Save", command=self.save_play_settings).pack(side="left")
+        ttk.Button(row, text="Play", style="Big.TButton", command=self.play).pack(side="left", padx=10)
+        ttk.Button(row, text="Open logs folder", command=lambda: self.open_folder(paths.runs_dir())).pack(side="left")
         self.play_live = ttk.Label(page, text="", style="H.TLabel")
         self.play_live.pack(anchor="w", pady=10)
 
     def _tests(self) -> None:
         page = self.pages["tests"]
-        c = self.card(page, "Testovi")
+        c = self.card(page, "Tests")
         for name, label in checks.TESTS.items():
             row = ttk.Frame(c, style="Card.TFrame")
             row.pack(fill="x", pady=2)
-            ttk.Button(row, text="Pokreni", width=10, command=lambda n=name: self.start(f"test-{n}", lambda job, n=n: self._do_test(job, n))
+            ttk.Button(row, text="Run", width=10, command=lambda n=name: self.start(f"test-{n}", lambda job, n=n: self._do_test(job, n))
                        ).pack(side="left")
             ttk.Label(row, text=label, style="Card.TLabel").pack(side="left", padx=10)
         row = ttk.Frame(c, style="Card.TFrame")
         row.pack(fill="x", pady=(10, 0))
-        ttk.Label(row, text="Trajanje testova igre (s)", style="Card.TLabel").pack(side="left")
+        ttk.Label(row, text="Game test duration (s)", style="Card.TLabel").pack(side="left")
         self.test_seconds_var = tk.IntVar(value=self.settings.test_seconds)
         ttk.Spinbox(row, from_=20, to=1800, increment=10, textvariable=self.test_seconds_var, width=6).pack(side="left", padx=8)
-        ttk.Button(row, text="Svi testovi sustava i runtimea",
+        ttk.Button(row, text="All system and runtime tests",
                    command=lambda: self.start("tests-quick", lambda job: [self._do_test(job, n) for n in ("system", "smoke-null", "smoke-vulkan")])
                    ).pack(side="left", padx=10)
         tree_frame = ttk.Frame(page)
         tree_frame.pack(fill="both", expand=True)
         self.results = ttk.Treeview(tree_frame, columns=("state", "name", "detail"), show="headings", height=12)
-        for col, title, width in (("state", "", 60), ("name", "Provjera", 220), ("detail", "Detalji", 760)):
+        for col, title, width in (("state", "", 60), ("name", "Check", 220), ("detail", "Details", 760)):
             self.results.heading(col, text=title)
             self.results.column(col, width=width, anchor="w", stretch=col == "detail")
         for tag, color in (("ok", OK_FG), ("warn", WARN_FG), ("bad", BAD_FG)):
@@ -276,38 +276,38 @@ class App:
         self.results.pack(fill="both", expand=True)
         row = ttk.Frame(page)
         row.pack(fill="x", pady=6)
-        ttk.Button(row, text="Očisti", command=lambda: self.results.delete(*self.results.get_children())).pack(side="left")
-        ttk.Button(row, text="Spremi dijagnostiku (zip)",
+        ttk.Button(row, text="Clear", command=lambda: self.results.delete(*self.results.get_children())).pack(side="left")
+        ttk.Button(row, text="Save diagnostics (zip)",
                    command=lambda: self.start("export", lambda job: checks.export_diagnostics(job, self.settings))).pack(side="left", padx=6)
-        ttk.Button(row, text="Otvori mapu dijagnostike",
+        ttk.Button(row, text="Open diagnostics folder",
                    command=lambda: self.open_folder(paths.data_dir() / "diagnostics")).pack(side="left")
 
     def _update(self) -> None:
         page = self.pages["update"]
-        c = self.card(page, "Verzija")
+        c = self.card(page, "Version")
         self.version_info = ttk.Label(c, text="", style="Card.TLabel", justify="left")
         self.version_info.pack(anchor="w", pady=4)
         grid = ttk.Frame(c, style="Card.TFrame")
         grid.pack(fill="x")
-        ttk.Label(grid, text="Kanal", style="Card.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(grid, text="Channel", style="Card.TLabel").grid(row=0, column=0, sticky="w")
         self.channel_var = tk.StringVar(value=CHANNELS.get(self.settings.update_channel, CHANNELS["stable"]))
         ttk.Combobox(grid, textvariable=self.channel_var, values=list(CHANNELS.values()), state="readonly", width=32
                      ).grid(row=0, column=1, sticky="w", padx=8)
         self.autocheck_var = tk.BooleanVar(value=self.settings.check_updates_on_start)
-        ttk.Checkbutton(grid, text="Provjeri pri pokretanju", variable=self.autocheck_var, style="Card.TCheckbutton",
+        ttk.Checkbutton(grid, text="Check on start", variable=self.autocheck_var, style="Card.TCheckbutton",
                         command=self.save_update_settings).grid(row=1, column=0, columnspan=2, sticky="w", pady=4)
         row = ttk.Frame(page)
         row.pack(fill="x", pady=4)
-        ttk.Button(row, text="Provjeri sad", command=lambda: self.start("update-check", self._check_update)).pack(side="left")
-        self.install_button = ttk.Button(row, text="Instaliraj i ponovno pokreni", state="disabled",
+        ttk.Button(row, text="Check now", command=lambda: self.start("update-check", self._check_update)).pack(side="left")
+        self.install_button = ttk.Button(row, text="Install and restart", state="disabled",
                                          command=lambda: self.start("update-install", self._install_update))
         self.install_button.pack(side="left", padx=6)
-        ttk.Button(row, text="Vrati prethodnu verziju", command=self.rollback).pack(side="left")
+        ttk.Button(row, text="Roll back to the previous version", command=self.rollback).pack(side="left")
         self.notes = tk.Text(page, height=16, bg=PANEL, fg=FG, relief="flat", wrap="word")
         self.notes.pack(fill="both", expand=True, pady=6)
         ttk.Label(page, text=(
-            "Ažuriranje mijenja samo AppImage. Lift i build igre ostaju; nakon ažuriranja ponavljaju se samo koraci "
-            "čiji su se ulazi promijenili (runtime, lifter, kod porta)."), style="Hint.TLabel", wraplength=1000,
+            "An update replaces only the AppImage. The game's lift and build stay; after an update only the steps "
+            "whose inputs changed (runtime, lifter, port code) run again."), style="Hint.TLabel", wraplength=1000,
             justify="left").pack(anchor="w")
 
     # --- state ---------------------------------------------------------------
@@ -316,12 +316,12 @@ class App:
         if s.game_root and s.eboot_elf:
             self.home_rows["game"].configure(text=f"{Path(s.game_root).name} · {Path(s.eboot_elf).name}", foreground=OK_FG)
         else:
-            self.home_rows["game"].configure(text="nije odabrano (kartica Igra)", foreground=WARN_FG)
+            self.home_rows["game"].configure(text="not chosen (Game tab)", foreground=WARN_FG)
         try:
             states = pipeline.status(s)
         except Exception as exc:  # noqa: BLE001
             states = {}
-            self.log(f"Stanje nije dostupno: {exc}")
+            self.log(f"Status unavailable: {exc}")
         for key in ("lift-ppu", "lift-spu", "build"):
             text, color = STATE_TEXT.get(states.get(key, "missing"))
             self.home_rows[key].configure(text=text, foreground=color)
@@ -330,7 +330,7 @@ class App:
                 label.configure(text=text, foreground=color)
         built = states.get("build") in ("ok", "stale") and pipeline.executable().exists()
         self.play_button.configure(state="normal" if built else "disabled")
-        self.jobs_hint.configure(text=f"auto: {pipeline.default_jobs()} (prema slobodnom RAM-u)")
+        self.jobs_hint.configure(text=f"auto: {pipeline.default_jobs()} (from free RAM)")
         where = paths.appimage_file() or paths.source_root()
         self.version_info.configure(text=(
             f"DivineBlade {__version__}\nps3recomp {pipeline.read_pin()['commit'][:12]}\n{where}"))
@@ -352,7 +352,7 @@ class App:
                     self.progress["value"] = fraction
                     self.status_var.set(text)
                 elif kind == "milestone":
-                    self.status_var.set(f"Igra: {value}")
+                    self.status_var.set(f"Game: {value}")
                 elif kind == "fps":
                     text = f"{value:.1f} fps"
                     self.home_fps.configure(text=text)
@@ -360,7 +360,7 @@ class App:
                 elif kind == "check":
                     check = value
                     tag = {True: "ok", False: "bad", None: "warn"}[check.ok]
-                    mark = {True: "OK", False: "GREŠKA", None: "PAŽNJA"}[check.ok]
+                    mark = {True: "OK", False: "FAIL", None: "WARN"}[check.ok]
                     self.results.insert("", "end", values=(mark, check.name, check.detail), tags=(tag,))
                 elif kind == "done":
                     name, error = value
@@ -372,7 +372,7 @@ class App:
                         if name not in ("update-check-quiet",):
                             messagebox.showerror("DivineBlade", error)
                     elif name != "update-check-quiet":
-                        self.status_var.set(f"{name}: gotovo")
+                        self.status_var.set(f"{name}: done")
                         self.progress["value"] = 1.0
                     self.refresh()
                 elif kind == "release":
@@ -388,7 +388,7 @@ class App:
     def start(self, name: str, fn, quiet: bool = False) -> None:
         if self.job:
             if not quiet:
-                messagebox.showinfo("DivineBlade", "Već radi drugi posao. Pričekaj ili ga prekini.")
+                messagebox.showinfo("DivineBlade", "Another job is running. Wait for it or cancel it.")
             return
         job = Job(log=self.log, log_file=paths.data_dir() / "launcher.log")
         job.progress = lambda fraction, text: self.events.put(("progress", (fraction, text)))
@@ -405,11 +405,11 @@ class App:
             try:
                 fn(job)
             except Cancelled:
-                error = "Prekinuto."
+                error = "Cancelled."
             except (StepFailed, game.GameError, updater.UpdateError) as exc:
                 error = str(exc)
             except Exception as exc:  # noqa: BLE001
-                error = f"Neočekivana greška: {exc}"
+                error = f"Unexpected error: {exc}"
                 job.log(traceback.format_exc())
             finally:
                 job.close()
@@ -435,20 +435,20 @@ class App:
 
         def go(job: Job):
             report = run.run_game(job, self.settings, on_event=lambda kind, value: self.events.put((kind, value)))
-            job.log(f"Igra završila (izlaz {report.exit_code}); najdalje: {report.furthest()}")
+            job.log(f"Game ended (exit {report.exit_code}); furthest stage: {report.furthest()}")
 
-        self.start("igra", go)
+        self.start("game", go)
 
     # --- settings ------------------------------------------------------------
     def pick_game(self) -> None:
-        chosen = filedialog.askdirectory(title="Mapa igre (s PS3_GAME)")
+        chosen = filedialog.askdirectory(title="Game folder (with PS3_GAME)")
         if chosen:
             self.game_var.set(chosen)
             self.save_game()
 
     def pick_elf(self) -> None:
-        chosen = filedialog.askopenfilename(title="Dekriptirani EBOOT.ELF",
-                                            filetypes=[("ELF", "*.elf *.ELF"), ("Sve", "*")])
+        chosen = filedialog.askopenfilename(title="Decrypted EBOOT.ELF",
+                                            filetypes=[("ELF", "*.elf *.ELF"), ("All files", "*")])
         if chosen:
             self.elf_var.set(chosen)
             self.save_game()
@@ -456,14 +456,14 @@ class App:
     def find_update(self) -> None:
         found = game.find_update_dirs()
         if not found:
-            messagebox.showinfo("DivineBlade", f"Nije pronađen instalirani update {game.TITLE_ID} u RPCS3 mapama. "
-                                               "Odaberi ga ručno.")
+            messagebox.showinfo("DivineBlade", f"No installed {game.TITLE_ID} update found in the RPCS3 folders. "
+                                               "Choose it by hand.")
             return
         self.update_var.set(str(found[0]))
         self.save_game()
 
     def pick_update(self) -> None:
-        chosen = filedialog.askdirectory(title=f"Mapa {game.TITLE_ID} (s USRDIR) iz RPCS3 dev_hdd0/game")
+        chosen = filedialog.askdirectory(title=f"The {game.TITLE_ID} folder (with USRDIR) in RPCS3 dev_hdd0/game")
         if chosen:
             self.update_var.set(chosen)
             self.save_game()
@@ -476,7 +476,7 @@ class App:
                 sfo = game.check_update_dir(update)
                 self.settings.update_dir = str(update)
                 self.update_var.set(str(update))
-                self.update_info.configure(text=f"Update verzija {sfo.get('APP_VER', '?')}", foreground=OK_FG)
+                self.update_info.configure(text=f"Update version {sfo.get('APP_VER', '?')}", foreground=OK_FG)
                 eboot = game.find_decrypted_eboot(update)
                 if eboot and not self.elf_var.get():
                     self.elf_var.set(str(eboot))
@@ -487,17 +487,17 @@ class App:
                 sfo = game.check_game_root(root)
                 self.settings.game_root = str(root)
                 self.game_var.set(str(root))
-                self.game_info.configure(text=f"{sfo.get('TITLE', '?')} · {sfo.get('TITLE_ID')} · verzija "
+                self.game_info.configure(text=f"{sfo.get('TITLE', '?')} · {sfo.get('TITLE_ID')} · version "
                                               f"{sfo.get('APP_VER', '?')}", foreground=OK_FG)
             if self.elf_var.get():
                 info = game.inspect_elf(Path(self.elf_var.get()))
                 self.settings.eboot_elf = str(info.path.resolve())
                 if info.known:
-                    self.elf_info.configure(text=f"Prepoznato: {game.TITLE_ID} {game.APP_VER} (SHA-256 {info.sha256[:16]}…)",
+                    self.elf_info.configure(text=f"Recognized: {game.TITLE_ID} {game.APP_VER} (SHA-256 {info.sha256[:16]}…)",
                                             foreground=OK_FG)
                 else:
-                    self.elf_info.configure(text=(f"Nepoznata verzija (SHA-256 {info.sha256}). Port je za "
-                                                  f"{game.TITLE_ID} {game.APP_VER}; druga verzija vjerojatno neće raditi."),
+                    self.elf_info.configure(text=(f"Unknown version (SHA-256 {info.sha256}). The port is for "
+                                                  f"{game.TITLE_ID} {game.APP_VER}; another version will most likely not work."),
                                             foreground=WARN_FG)
             self.settings.save()
         except game.GameError as exc:
@@ -538,29 +538,29 @@ class App:
         self.save_update_settings()
         release = updater.check(self.settings.update_channel)
         self.events.put(("release", release))
-        job.log(f"Nova verzija: {release.version}" if release else f"Nema novije verzije od {__version__}.")
+        job.log(f"New version: {release.version}" if release else f"No version newer than {__version__}.")
 
     def show_release(self, release) -> None:
         self.pending_release = release
         self.notes.delete("1.0", "end")
         if release:
-            self.update_banner.configure(text=f"Dostupna verzija {release.version} ›")
-            self.notes.insert("1.0", f"Verzija {release.version}{' (pre-release)' if release.prerelease else ''}\n\n{release.notes}")
+            self.update_banner.configure(text=f"Version {release.version} available ›")
+            self.notes.insert("1.0", f"Version {release.version}{' (pre-release)' if release.prerelease else ''}\n\n{release.notes}")
             self.install_button.configure(state="normal" if updater.can_self_update() else "disabled")
         else:
             self.update_banner.configure(text="")
-            self.notes.insert("1.0", f"DivineBlade {__version__} je najnovija verzija.")
+            self.notes.insert("1.0", f"DivineBlade {__version__} is the latest version.")
             self.install_button.configure(state="disabled")
 
     def _install_update(self, job: Job) -> None:
         if not self.pending_release:
-            raise updater.UpdateError("Nema odabrane verzije")
+            raise updater.UpdateError("No version selected")
         updater.install(self.pending_release, job.progress)
-        job.log("Ažurirano; ponovno pokrećem launcher.")
+        job.log("Updated; restarting the launcher.")
         self.events.put(("restart", None))
 
     def rollback(self) -> None:
-        if messagebox.askyesno("DivineBlade", "Vratiti prethodnu verziju i ponovno pokrenuti launcher?"):
+        if messagebox.askyesno("DivineBlade", "Roll back to the previous version and restart the launcher?"):
             try:
                 updater.rollback()
                 self.root.destroy()
@@ -572,10 +572,10 @@ class App:
     def toggle_log(self) -> None:
         if self.log_frame.winfo_ismapped():
             self.log_frame.pack_forget()
-            self.log_toggle.configure(text="Prikaži log")
+            self.log_toggle.configure(text="Show log")
         else:
             self.log_frame.pack(side="bottom", fill="x", before=self.notebook)
-            self.log_toggle.configure(text="Sakrij log")
+            self.log_toggle.configure(text="Hide log")
 
     def open_folder(self, folder: Path) -> None:
         folder.mkdir(parents=True, exist_ok=True)
@@ -586,7 +586,7 @@ class App:
             messagebox.showinfo("DivineBlade", str(folder))
 
     def on_close(self) -> None:
-        if self.job and not messagebox.askyesno("DivineBlade", "Posao još radi. Prekinuti i zatvoriti?"):
+        if self.job and not messagebox.askyesno("DivineBlade", "A job is still running. Cancel it and close?"):
             return
         if self.job:
             self.job.cancel()

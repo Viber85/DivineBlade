@@ -8,12 +8,12 @@ from dataclasses import asdict, dataclass, fields
 from . import paths
 
 RENDERERS = {
-    "vulkan": "Vulkan (novi renderer, preporučeno)",
-    "legacy": "Legacy (stari renderer preko vkd3d, rezerva)",
-    "null": "Null (bez slike, samo za testove)",
+    "vulkan": "Vulkan (new renderer, recommended)",
+    "legacy": "Legacy (old renderer through vkd3d, fallback)",
+    "null": "Null (no display, tests only)",
 }
 RESOLUTIONS = ["1280x720", "1280x800", "1600x900", "1920x1080", "1920x1200", "2560x1440"]
-CHANNELS = {"stable": "Stabilna izdanja", "prerelease": "Testna izdanja (pre-release)"}
+CHANNELS = {"stable": "Stable releases", "prerelease": "Test releases (pre-release)"}
 
 
 @dataclass
