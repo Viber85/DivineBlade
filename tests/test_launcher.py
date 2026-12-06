@@ -158,6 +158,18 @@ class PipelineTests(Temp):
         self.assertEqual(st, {"lift-ppu": "missing", "lift-spu": "missing", "build": "missing"})
 
 
+class TraceSamplingTests(unittest.TestCase):
+    def test_routine_lines_sampled_errors_preserved(self):
+        sampler = run.RoutineTraceSampler()
+        line = "[evt] port_send(port=4 data=0x5/0x0/0x0)"
+        self.assertEqual(sum(sampler.keep(line) for _ in range(256)), 65)
+        self.assertEqual(sampler.omitted, 191)
+        self.assertTrue(sampler.keep(line + "[spu_interp] unimplemented op"))
+        self.assertTrue(sampler.keep("[evt] port_send(port=4): queue 4 FULL -> EBUSY"))
+        full = run.RoutineTraceSampler(full=True)
+        self.assertTrue(all(full.keep(line) for _ in range(300)))
+
+
 class TimebaseTests(Temp):
     def test_exact_operands_and_other_sprs(self):
         old = (b"    /* mfspr r3, 268: unsupported SPR -- no-op */;\n"

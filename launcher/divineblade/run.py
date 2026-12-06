@@ -191,6 +191,32 @@ def new_run_dir(kind: str) -> Path:
     return path
 
 
+class RoutineTraceSampler:
+    """Bound repetitive event/wait output without dropping other diagnostics."""
+    def __init__(self, full=False):
+        self.full = full
+        self.counts = {}
+        self.omitted = 0
+
+    def keep(self, line):
+        if self.full:
+            return True
+        # Match complete routine lines only; interleaved errors are retained.
+        patterns = (
+            ("event-send", r"\[evt\] port_send\(port=\d+ data=0x[0-9A-Fa-f]+/0x[0-9A-Fa-f]+/0x[0-9A-Fa-f]+\)"),
+            ("event-route", r"\[evt\] port_send\(port=\d+\) -> queue id=\d+ \(source=0x[0-9A-Fa-f]+\)"),
+            ("event-wait", r"\[WAIT\] event_queue_receive\(q=\d+ timeout=\d+\) tid=\d+ cia=0x[0-9A-Fa-f]+ lr=0x[0-9A-Fa-f]+"),
+        )
+        for key, pattern in patterns:
+            if re.fullmatch(pattern, line):
+                n = self.counts.get(key, 0) + 1
+                self.counts[key] = n
+                keep = n <= 64 or n % 256 == 0
+                self.omitted += not keep
+                return keep
+        return True
+
+
 def run_game(
     job: Job,
     settings: Settings,
@@ -218,16 +244,22 @@ def run_game(
     env.update(extra_env or {})
     start = time.monotonic()
     job.log(f"Starting the game ({env['RSX_BACKEND']}, {env['RSX_W']}x{env['RSX_H']}), log: {report.log_path}")
+    sampler = RoutineTraceSampler(full=env.get("DIVINEBLADE_FULL_LOG") == "1")
     with open(report.log_path, "w", encoding="utf-8", errors="replace") as log:
         def on_line(line: str) -> None:
-            log.write(line + "\n")
+            if sampler.keep(line):
+                log.write(line + "\n")
             watcher(line)
 
         report.exit_code = job.run(
             [exe, settings.eboot_elf], cwd=run_dir, env=env, on_line=on_line, timeout=seconds, check=False, quiet=True
         )
+        log.write(f"[trace-sampling] omitted={sampler.omitted} counts={sampler.counts}\n")
     report.duration = time.monotonic() - start
-    (run_dir / "report.json").write_text(__import__("json").dumps(report.to_dict(), indent=2))
+    payload = report.to_dict()
+    payload["routine_trace"] = {"omitted": sampler.omitted, "counts": sampler.counts,
+                                "full": sampler.full}
+    (run_dir / "report.json").write_text(__import__("json").dumps(payload, indent=2))
     return report
 
 

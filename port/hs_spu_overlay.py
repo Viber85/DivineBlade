@@ -19,6 +19,10 @@ EDITS = {
   ]
 ],
     "spu_interp.c": [
+  ["    case SPU_mpyi: DST = spu_mpyi(A,I); break;","    case SPU_mpyi: DST = spu_mpyi(A,I); break;\n    case SPU_mpyui: DST = spu_mpyui(A,I); break;"],
+  ["    case SPU_cgx:  DST = spu_cgx(A,B,DST); break;","    case SPU_cgx:  DST = spu_cgx(A,B,DST); break;\n    case SPU_bgx:  DST = spu_bgx(A,B,DST); break;"],
+  ["    case SPU_mpyhha:DSTC = spu_mpyhha(A,B,T); break;  /* RRR */","    /* Both are RR instructions: RT is the accumulator and destination. */\n    case SPU_mpyhha: DST = spu_mpyhha(A,B,DST); break;\n    case SPU_mpyhhau: DST = spu_mpyhhau(A,B,DST); break;"],
+  ["    case SPU_rothm:    DST = spu_rothm(A,B); break;","    case SPU_rothm:    DST = spu_rothm(A,B); break;\n    case SPU_rothmi:   DST = spu_rothmi(A,I); break;\n    case SPU_rotmah:   DST = spu_rothma(A,B); break;\n    case SPU_rotmahi:  DST = spu_rotmahi(A,I); break;"],
   [
     "#include \"spu_helpers.h\"\n",
     "#include \"spu_helpers.h\"\nextern int divineblade_hs_spu_policy(const spu_context*);\n"

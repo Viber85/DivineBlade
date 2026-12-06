@@ -79,6 +79,14 @@ jobs:
           path: ps3recomp
           persist-credentials: false
 
+      - name: SPU interpreter opcode regression tests
+        run: |
+          python3 port/hs_spu_overlay.py ps3recomp "$RUNNER_TEMP/hs-spu-test"
+          cc -std=gnu17 -O1 -UNDEBUG -Ips3recomp/include -Ips3recomp/runtime/spu \
+            tests/spu_interp_ops.c "$RUNNER_TEMP/hs-spu-test/spu_interp.c" \
+            -lm -o "$RUNNER_TEMP/hs-spu-ops"
+          timeout 20s "$RUNNER_TEMP/hs-spu-ops"
+
       - name: Build dependencies
         run: |
           sudo apt-get update
