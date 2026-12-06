@@ -25,6 +25,8 @@
 #include <dirent.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#include "ppu_context.h"
+extern "C" PPU_THREAD_LOCAL ppu_context* g_active_ctx;
 
 extern "C" unsigned ppu_boot_frames_presented(void); /* boot_main.cpp: frames shown at a guest flip */
 extern "C" unsigned cellGcm_flip_request_count(void); /* cellGcmSys: flips the guest asked for */
@@ -126,6 +128,29 @@ void stacks_handler(int)
     if (n < (int)sizeof buf - 1)
         buf[n++] = '\n';
     (void)!write(2, buf, n);
+    /* Only the interrupted thread's active guest context, no guest memory
+     * dereference and no mutation. Optimized lifts may keep values in host
+     * registers; CIA/GPR are a diagnostic snapshot, not an instruction trace. */
+    if (depth && (g_ds_stk[depth-1] == 0x00CCDD80u || g_ds_stk[depth-1] == 0x00CCDD2Cu) &&
+        g_active_ctx) {
+        const ppu_context* c = g_active_ctx;
+        int m = std::snprintf(buf, sizeof buf,
+            "[hs-ppu-wait] fn=%08X cia=%08X lr=%08X ctr=%08X cr=%08X"
+            " r0=%016llX r1=%016llX r3=%016llX r4=%016llX r5=%016llX r6=%016llX"
+            " r7=%016llX r8=%016llX r9=%016llX r10=%016llX r11=%016llX r12=%016llX"
+            " r28=%016llX r29=%016llX r30=%016llX r31=%016llX\n",
+            g_ds_stk[depth-1], (unsigned)c->cia, (unsigned)c->lr, (unsigned)c->ctr,
+            (unsigned)ppu_cr_pack(c), (unsigned long long)c->gpr[0],
+            (unsigned long long)c->gpr[1], (unsigned long long)c->gpr[3],
+            (unsigned long long)c->gpr[4], (unsigned long long)c->gpr[5],
+            (unsigned long long)c->gpr[6], (unsigned long long)c->gpr[7],
+            (unsigned long long)c->gpr[8], (unsigned long long)c->gpr[9],
+            (unsigned long long)c->gpr[10], (unsigned long long)c->gpr[11],
+            (unsigned long long)c->gpr[12], (unsigned long long)c->gpr[28],
+            (unsigned long long)c->gpr[29], (unsigned long long)c->gpr[30],
+            (unsigned long long)c->gpr[31]);
+        if (m > 0 && m < (int)sizeof buf) (void)!write(2, buf, m);
+    }
 }
 
 void stacks_thread(double period)
