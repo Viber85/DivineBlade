@@ -142,7 +142,9 @@ target_include_directories(divineblade PRIVATE
     "${PS3RECOMP_DIR}/libs/video"
     "${CMAKE_CURRENT_SOURCE_DIR}"
 )
-target_compile_definitions(divineblade PRIVATE DIVINEBLADE_VERSION="${DIVINEBLADE_VERSION}")
+# Only the file that prints it: as a target-wide definition the version was on every lifted file's command line,
+# and each release recompiled the whole game.
+set_source_files_properties(hs_port.cpp PROPERTIES COMPILE_DEFINITIONS "DIVINEBLADE_VERSION=\"${DIVINEBLADE_VERSION}\"")
 target_link_libraries(divineblade PRIVATE ps3recomp_runtime)
 set_target_properties(divineblade PROPERTIES LINKER_LANGUAGE CXX)
 
