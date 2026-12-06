@@ -466,6 +466,14 @@ void probe_thread(double seconds)
     }
     std::this_thread::sleep_for(std::chrono::seconds(5));
     probe_dump("dump@t+5s");
+    /* Follow the known WWS header into the gameplay wait; avoid adding
+     * arbitrary new guest addresses to the diagnostic. */
+    for (unsigned k = 1; k <= 12; ++k) {
+        std::this_thread::sleep_for(std::chrono::seconds(5));
+        char tag[32];
+        std::snprintf(tag, sizeof tag, "wws@t+%us", 5u + k * 5u);
+        probe_dump(tag);
+    }
 }
 
 /* One banner line, first in every log, so a diagnostic bundle always says
