@@ -17,7 +17,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from . import game, paths
+from . import game, paths, timebase
 from .jobs import Job, Stamp, StepFailed, fingerprint, tree_fingerprint
 from .settings import Settings
 
@@ -92,12 +92,27 @@ def tool(ps3recomp: Path, name: str) -> list[str]:
 
 def lift_inputs(settings: Settings, elf: game.ElfInfo) -> dict:
     options = dict(game.LIFT_OPTIONS, shadow_stack=settings.shadow_stack)
-    return {
+    result = {
         "pipeline": PIPELINE_VERSION,
         "elf": elf.sha256,
         "ps3recomp": read_pin()["commit"],
         "options": fingerprint(options),
     }
+    if elf.known and result["ps3recomp"] == timebase.PIN:
+        result["timebase"] = timebase.PROFILE
+    return result
+
+
+def repair_timebase(job: Job, directory: Path) -> dict:
+    try:
+        info = timebase.patch_lift(directory, job.check_cancel)
+    except (OSError, ValueError) as exc:
+        raise StepFailed(f"PPU timebase repair failed: {exc}") from exc
+    job.log(f"PPU timebase: TBL={info['TBL']}, TBU={info['TBU']}; "
+            f"{info['changed_files']} of {info['scanned_files']} source files modified")
+    if not (info["TBL"] or info["TBU"]):
+        job.log("PPU timebase: no unsupported TBL/TBU comments found; no repair was applied.")
+    return info
 
 
 def checked_elf(settings: Settings, job: Job) -> game.ElfInfo:
@@ -120,6 +135,17 @@ def lift_ppu(job: Job, settings: Settings, force: bool = False) -> Path:
     inputs = lift_inputs(settings, elf)
     if not force and st.matches(inputs) and (out / "ppu_recomp.h").exists():
         job.log("Lift PPU: unchanged, skipping.")
+        return out
+    # Migrate only the verified previous lift of the same ELF, pin and options.
+    # Preserve the old stamp until every file is repaired; a cancelled migration
+    # is safely repeatable because the transformation is idempotent.
+    legacy = {k: v for k, v in inputs.items() if k != "timebase"}
+    if ("timebase" in inputs and not force and st.matches(legacy)
+            and (out / "ppu_recomp.h").exists()):
+        job.log("Lift PPU: migrating existing lift in place; no re-lift.")
+        info = repair_timebase(job, out)
+        st.write(inputs, files=info["scanned_files"], timebase=info)
+        job.progress(1.0, "PPU timebase migration done")
         return out
     st.clear()
     loader = paths.work_dir() / "loader"
@@ -160,10 +186,11 @@ def lift_ppu(job: Job, settings: Settings, force: bool = False) -> Path:
     if not (staging / "ppu_recomp.h").exists():
         raise StepFailed("The lifter did not write ppu_recomp.h")
 
+    info = repair_timebase(job, staging) if "timebase" in inputs else None
     shutil.rmtree(out, ignore_errors=True)
     staging.rename(out)
     chunks = len(list(out.glob("*.cpp"))) + len(list(out.glob("*.c")))
-    st.write(inputs, files=chunks)
+    st.write(inputs, files=chunks, **({"timebase": info} if info is not None else {}))
     job.progress(1.0, f"Lift PPU done ({chunks} files)")
     return out
 
@@ -294,6 +321,17 @@ def build(job: Job, settings: Settings, force: bool = False) -> Path:
     recomp = paths.work_dir() / "recomp"
     if not (recomp / "ppu_recomp.h").exists():
         raise StepFailed("There is no PPU lift: run Lift PPU first.")
+    # A direct Build click must not silently use the old timebase lift.
+    # Synthetic CI fixtures and unknown ELF revisions are unaffected.
+    if settings.eboot_elf:
+        elf = game.inspect_elf(Path(settings.eboot_elf))
+        wanted = lift_inputs(settings, elf)
+        if "timebase" in wanted and not stamp("lift-ppu").matches(wanted):
+            legacy = {k: v for k, v in wanted.items() if k != "timebase"}
+            if stamp("lift-ppu").matches(legacy):
+                lift_ppu(job, settings)
+            else:
+                raise StepFailed("PPU lift is stale: run Prepare game before building.")
     st = stamp("build")
     inputs = build_inputs(settings)
     if not force and st.matches(inputs) and executable().exists():

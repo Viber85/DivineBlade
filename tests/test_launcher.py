@@ -12,7 +12,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "launcher"))
 
-from divineblade import checks, game, jobs, pipeline, run, settings, updater  # noqa: E402
+from divineblade import checks, game, jobs, pipeline, run, settings, timebase, updater  # noqa: E402
 
 
 def make_sfo(entries: dict) -> bytes:
@@ -156,6 +156,61 @@ class PipelineTests(Temp):
     def test_status_without_anything(self):
         st = pipeline.status(settings.Settings())
         self.assertEqual(st, {"lift-ppu": "missing", "lift-spu": "missing", "build": "missing"})
+
+
+class TimebaseTests(Temp):
+    def test_exact_operands_and_other_sprs(self):
+        old = (b"    /* mfspr r3, 268: unsupported SPR -- no-op */;\n"
+               b"    /* mfspr r7, TBU: unsupported SPR -- no-op */;\n"
+               b"    /* mfspr r31, 0x10c: unsupported SPR -- no-op */;\n"
+               b"    /* mfspr r0, 269: unsupported SPR -- no-op */;\n"
+               b"    /* mfspr r4, 272: unsupported SPR -- no-op */;\n"
+               b"    /* mtspr 268, r3: unsupported SPR -- no-op */;\n")
+        new, count = timebase.patch_source(old)
+        self.assertEqual(count, {"TBL": 2, "TBU": 2})
+        self.assertIn(b"ctx->gpr[3] = ppu_timebase_now();", new)
+        self.assertIn(b"ctx->gpr[7] = (ppu_timebase_now() >> 32);", new)
+        self.assertIn(b"ctx->gpr[31] = ppu_timebase_now();", new)
+        self.assertIn(b"mfspr r4, 272: unsupported SPR", new)
+        self.assertIn(b"mtspr 268, r3: unsupported SPR", new)
+        self.assertEqual(timebase.patch_source(new), (new, {"TBL": 0, "TBU": 0}))
+
+    def test_only_changed_files_written(self):
+        folder = self.dir / "recomp"
+        folder.mkdir()
+        a, b = folder / "a.cpp", folder / "b.cpp"
+        a.write_bytes(b"/* mfspr r1, 0X10D: unsupported SPR -- no-op */;")
+        b.write_bytes(b"void untouched() {}")
+        before = b.stat().st_mtime_ns
+        info = timebase.patch_lift(folder)
+        self.assertEqual(info["changed_files"], 1)
+        self.assertEqual(info["TBU"], 1)
+        self.assertEqual(b.stat().st_mtime_ns, before)
+        a_time = a.stat().st_mtime_ns
+        info = timebase.patch_lift(folder)
+        self.assertEqual(info["changed_files"], 0)
+        self.assertEqual(info["TBU"], 1)
+        self.assertEqual(a.stat().st_mtime_ns, a_time)
+
+    def test_legacy_stamp_migrates_without_lifter(self):
+        out = pipeline.paths.work_dir() / "recomp"
+        out.mkdir(parents=True)
+        (out / "ppu_recomp.h").write_text("")
+        (out / "a.cpp").write_text("/* mfspr r3, TBL: unsupported SPR -- no-op */;")
+        elf = game.ElfInfo(path=self.dir / "EBOOT.ELF", sha256=game.ELF_SHA256,
+                           entry_opd=0xEAFB38, known=True)
+        cfg = settings.Settings(eboot_elf=str(elf.path))
+        wanted = pipeline.lift_inputs(cfg, elf)
+        self.assertEqual(wanted["timebase"], timebase.PROFILE)
+        pipeline.stamp("lift-ppu").write({k: v for k, v in wanted.items() if k != "timebase"})
+        job = jobs.Job(log=lambda line: None)
+        with mock.patch.object(pipeline, "ensure_ps3recomp", return_value=self.dir), \
+             mock.patch.object(pipeline, "checked_elf", return_value=elf), \
+             mock.patch.object(job, "run") as invoke:
+            self.assertEqual(pipeline.lift_ppu(job, cfg), out)
+            invoke.assert_not_called()
+        self.assertTrue(pipeline.stamp("lift-ppu").matches(wanted))
+        self.assertIn("ppu_timebase_now()", (out / "a.cpp").read_text())
 
 
 class SettingsTests(Temp):
