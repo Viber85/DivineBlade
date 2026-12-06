@@ -144,6 +144,10 @@ def boot_verdict(report: run.RunReport) -> Check:
     if "steady" in reached:
         summary = report.fps_summary(skip_seconds=reached.get("first_frame", 0))
         fps = summary.get("avg", 0)
+        activity = report.flip_activity()
+        if activity.get("trailing_idle_s", 0) >= 10:
+            return Check("Game boot", False, f"Flips stopped after {activity['last_active_s']:.1f} s; "
+                         f"no flips for {activity['trailing_idle_s']:.1f} s. Visible boot not established.")
         if report.display_probes.keys() >= {"0", "1"} and not any(report.display_probes.values()):
             return Check("Game boot", False, f"{fps:.1f} flip fps, but both sampled display buffers report 0.0% nonzero bytes. Visible boot not established.")
         return Check("Game boot", None, f"{fps:.1f} flip fps; visible image/gameplay not verified (guest-buffer probes are not screenshots).")

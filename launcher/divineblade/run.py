@@ -69,6 +69,16 @@ class RunReport:
             "seconds": len(values),
         }
 
+    def flip_activity(self) -> dict:
+        if not self.fps:
+            return {}
+        last = max((t for t, f in self.fps if f > 0), default=0.0)
+        return {"samples": len(self.fps),
+                "active_samples": sum(f > 0 for _, f in self.fps),
+                "zero_samples": sum(f == 0 for _, f in self.fps),
+                "last_active_s": last,
+                "trailing_idle_s": round(max(0.0, self.fps[-1][0] - last), 1)}
+
     def to_dict(self) -> dict:
         return {
             "log": str(self.log_path),
@@ -78,6 +88,7 @@ class RunReport:
             "exit_code": self.exit_code,
             "duration": round(self.duration, 1),
             "fps": self.fps_summary(),
+            "flip_activity": self.flip_activity(),
             "spu_misses": self.spu_misses,
             "display_probes": self.display_probes,
             "problems": dict(sorted(self.problems.items(), key=lambda kv: -kv[1])[:30]),
@@ -203,6 +214,7 @@ def run_game(
     # an unverified game revision unless explicitly requested in extra_env.
     elf = game.inspect_elf(Path(settings.eboot_elf))
     env.setdefault("DIVINEBLADE_HS_MEMORY", "1" if elf.known else "0")
+    env.setdefault("DIVINEBLADE_HS_SPU", "1" if elf.known else "0")
     env.update(extra_env or {})
     start = time.monotonic()
     job.log(f"Starting the game ({env['RSX_BACKEND']}, {env['RSX_W']}x{env['RSX_H']}), log: {report.log_path}")
@@ -240,6 +252,7 @@ def run_smoke(job: Job, settings: Settings, renderer: str) -> RunReport:
     env.pop("PS3_VFS_ROOT", None)
     env["DIVINEBLADE_FULLSCREEN"] = "0"
     env["DIVINEBLADE_HS_MEMORY"] = "0"
+    env["DIVINEBLADE_HS_SPU"] = "0"
     lines = []
     with open(report.log_path, "w") as log:
         def on_line(line: str) -> None:

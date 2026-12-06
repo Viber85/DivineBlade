@@ -137,10 +137,37 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${PS3RECOMP_DIR}/runtime/syscalls/sys_memory.c"
     "${PS3RECOMP_DIR}/runtime/ppu/ppu_loader.cpp")
 
+# --- Heavenly Sword WWS policy compatibility --------------------------------
+set(_hs_spu_dir "${CMAKE_BINARY_DIR}/hs_spu_overlay")
+execute_process(
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/hs_spu_overlay.py"
+            "${PS3RECOMP_DIR}" "${_hs_spu_dir}"
+    RESULT_VARIABLE _hs_spu_rc)
+if(NOT _hs_spu_rc EQUAL 0)
+    message(FATAL_ERROR "Heavenly Sword SPU overlay did not match the pinned ps3recomp")
+endif()
+set(_hs_spu_sources "${_hs_spu_dir}/spu_channels.c" "${_hs_spu_dir}/spu_interp.c")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/hs_spu_overlay.py"
+    "${PS3RECOMP_DIR}/runtime/spu/spu_channels.c"
+    "${PS3RECOMP_DIR}/runtime/spu/spu_interp.c")
+if(NOT WIN32)
+    set_source_files_properties(${_hs_spu_sources} PROPERTIES COMPILE_DEFINITIONS "_GNU_SOURCE")
+endif()
+if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+    set_property(SOURCE ${_hs_spu_sources} APPEND PROPERTY COMPILE_OPTIONS -O2 -ffp-contract=off -fno-strict-aliasing)
+    include(CheckCCompilerFlag)
+    check_c_compiler_flag(-msse4.1 DB_HAS_MSSE41)
+    if(DB_HAS_MSSE41)
+        set_property(SOURCE ${_hs_spu_sources} APPEND PROPERTY COMPILE_OPTIONS -msse4.1)
+    endif()
+endif()
+
 # --- The executable ----------------------------------------------------------
 add_executable(divineblade
     ${RECOMP_SOURCES}
     ${SPU_SOURCES}
+    ${_hs_spu_sources}
     "${HLE_NID_TABLE}"
     "${_hs_memory_dir}/ppu_loader.cpp"
     "${_hs_memory_dir}/sys_memory.c"

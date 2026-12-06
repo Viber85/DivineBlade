@@ -383,6 +383,16 @@ class LogWatcherTests(unittest.TestCase):
         self.assertEqual(summary["seconds"], 12)
         self.assertIn(("milestone", "First flip presented (visibility unverified)"), events)
 
+    def test_stalled_after_intro(self):
+        report = run.RunReport(log_path=Path("x"))
+        report.reached["steady"] = 10.0
+        report.fps = [(float(i), 60.0 if i <= 40 else 0.0) for i in range(1, 181)]
+        self.assertEqual(report.flip_activity()["trailing_idle_s"], 140.0)
+        self.assertEqual(report.flip_activity()["active_samples"], 40)
+        verdict = checks.boot_verdict(report)
+        self.assertFalse(verdict.ok)
+        self.assertIn("40.0 s", verdict.detail)
+
     def test_black_buffer_not_success(self):
         report = run.RunReport(log_path=Path("x"))
         watcher = run.LogWatcher(report)
