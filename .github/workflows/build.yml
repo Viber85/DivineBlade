@@ -292,12 +292,44 @@ jobs:
           ./DivineBlade-x86_64.AppImage run --seconds 60
           grep -q "\[smoke\] PASS" "$DIVINEBLADE_DATA"/runs/*-play/game.log
 
+      - name: A small update (app files only) on the mounted AppImage
+        run: |
+          export DIVINEBLADE_DATA="$RUNNER_TEMP/db-data-small"
+          next="$RUNNER_TEMP/app-next"
+          pack() { tar -czf "$RUNNER_TEMP/$1.tar.gz" -C "$next" .; }
+          own="$(./DivineBlade-x86_64.AppImage --version)"
+          python3 -c "import json; d=json.load(open('DivineBlade-app.json')); assert d['version']=='$own', d"
+          # This release's app files as a newer version: installed, and the launcher runs from them.
+          mkdir -p "$next" && tar -xzf DivineBlade-app.tar.gz -C "$next"
+          cmp "$next/BASE_ID" <(python3 packaging/base_id.py .)
+          echo 99.0.0 > "$next/VERSION" && pack good
+          ./DivineBlade-x86_64.AppImage update --app-archive "$RUNNER_TEMP/good.tar.gz"
+          [ "$(./DivineBlade-x86_64.AppImage --version)" = 99.0.0 ]
+          DIVINEBLADE_GUI_SELFTEST=4 xvfb-run -a ./DivineBlade-x86_64.AppImage gui | tee gui-small.log
+          grep -q "gui selftest ok" gui-small.log
+          ./DivineBlade-x86_64.AppImage status
+          # App files for another base are refused.
+          cp "$next/BASE_ID" "$RUNNER_TEMP/BASE_ID"
+          echo 99.0.1 > "$next/VERSION" && echo another-base > "$next/BASE_ID" && pack other
+          if ./DivineBlade-x86_64.AppImage update --app-archive "$RUNNER_TEMP/other.tar.gz"; then exit 1; fi
+          [ "$(./DivineBlade-x86_64.AppImage --version)" = 99.0.0 ]
+          # App files that do not start are passed over: the AppImage's own run.
+          cp "$RUNNER_TEMP/BASE_ID" "$next/BASE_ID"
+          echo 99.0.2 > "$next/VERSION" && echo "this is not python" >> "$next/launcher/divineblade/cli.py" && pack broken
+          ./DivineBlade-x86_64.AppImage update --app-archive "$RUNNER_TEMP/broken.tar.gz"
+          [ "$(./DivineBlade-x86_64.AppImage --version)" = "$own" ]
+          # Roll back: the update before (99.0.0) again.
+          ./DivineBlade-x86_64.AppImage update --rollback
+          [ "$(./DivineBlade-x86_64.AppImage --version)" = 99.0.0 ]
+
       - uses: actions/upload-artifact@v4
         with:
           name: DivineBlade-x86_64.AppImage
           path: |
             DivineBlade-x86_64.AppImage
             DivineBlade-x86_64.AppImage.sha256
+            DivineBlade-app.tar.gz
+            DivineBlade-app.json
           if-no-files-found: error
           compression-level: 0
 
@@ -384,4 +416,5 @@ jobs:
           notes="docs/releases/${tag}.md"
           [ -f "$notes" ] && notes_arg=(--notes-file "$notes") || notes_arg=(--generate-notes)
           gh release create "$tag" DivineBlade-x86_64.AppImage DivineBlade-x86_64.AppImage.sha256 \
+            DivineBlade-app.tar.gz DivineBlade-app.json \
             --target "$GITHUB_SHA" --title "DivineBlade ${tag#v}" $pre "${notes_arg[@]}"

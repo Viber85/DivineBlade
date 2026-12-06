@@ -8,10 +8,13 @@
  * change to the pinned runtime never has to be re-applied as a text patch.
  */
 #include <chrono>
+#include <cmath>
+#include <cstdint>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 #include <thread>
 
 #include <dirent.h>
@@ -154,6 +157,81 @@ void stacks_thread(double period)
     }
 }
 
+/* DIVINEBLADE_PROBE=<seconds>: once, that long after start, what the guest's first screen is made of. The
+ * 0.1.6 boot logs show the game drawing one textured full-screen quad into an offscreen target and that target to
+ * the display buffer, every frame, and the window staying black. This says which of the steps is empty: the
+ * source texture, the vertex colours, the offscreen target or the display buffers. The addresses are the ones
+ * those logs show; a frame drawn elsewhere reads as zeros here, which says so too. */
+extern "C" uint8_t* vm_base;
+extern "C" uint32_t vm_rsx_local_base(void);
+
+struct Region { const char* name; bool local; uint32_t offset; uint32_t size; };
+
+void probe_region(const Region& r)
+{
+    const uint32_t ea = r.local ? vm_rsx_local_base() + r.offset : 0x40500000u + r.offset; /* io: ioAddr + offset */
+    const uint8_t* p = vm_base + ea;
+    uint64_t nonzero = 0, sum[4] = {0, 0, 0, 0}, h = 1469598103934665603ull;
+    for (uint32_t i = 0; i < r.size; ++i) {
+        nonzero += p[i] != 0;
+        sum[i & 3] += p[i];
+        h = (h ^ p[i]) * 0x100000001B3ull;
+    }
+    const double n = r.size / 4.0;
+    std::fprintf(stderr, "[probe] %-22s ea=0x%08X size=%u nonzero=%.1f%% mean bytes %.1f %.1f %.1f %.1f fnv=%016llX\n",
+                 r.name, ea, r.size, 100.0 * nonzero / r.size, sum[0] / n, sum[1] / n, sum[2] / n, sum[3] / n,
+                 (unsigned long long)h);
+}
+
+float be_f32(const uint8_t* p)
+{
+    uint32_t u = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+    float f;
+    std::memcpy(&f, &u, 4);
+    return f;
+}
+
+float be_f16(const uint8_t* p)
+{
+    const unsigned u = (unsigned)p[0] << 8 | p[1], e = (u >> 10) & 31, m = u & 1023;
+    const float v = e == 0 ? std::ldexp((float)m, -24) : e == 31 ? INFINITY : std::ldexp((float)(m | 1024), (int)e - 25);
+    return (u & 0x8000) ? -v : v;
+}
+
+void probe_quad(const char* name, uint32_t io_offset, bool half_colour)
+{
+    const uint8_t* p = vm_base + 0x40500000u + io_offset;
+    for (int v = 0; v < 4; ++v, p += 48) {
+        const float c[4] = {half_colour ? be_f16(p + 24) : be_f32(p + 24), half_colour ? be_f16(p + 26) : be_f32(p + 28),
+                            half_colour ? be_f16(p + 28) : be_f32(p + 32), half_colour ? be_f16(p + 30) : be_f32(p + 36)};
+        std::fprintf(stderr, "[probe] %s v%d pos %.3f %.3f  a1 %.3f %.3f  a2 %.3f %.3f  colour %.3f %.3f %.3f %.3f\n",
+                     name, v, be_f32(p), be_f32(p + 4), be_f32(p + 8), be_f32(p + 12), be_f32(p + 16), be_f32(p + 20),
+                     c[0], c[1], c[2], c[3]);
+    }
+}
+
+void probe_thread(double seconds)
+{
+    std::this_thread::sleep_for(std::chrono::duration<double>(seconds));
+    std::fprintf(stderr, "[probe] after %.0f s, local memory at 0x%08X\n", seconds, vm_rsx_local_base());
+    static const Region regions[] = {
+        {"texture dxt5 0x1DC3700", true, 0x1DC3700, 1280 * 720},
+        {"offscreen rt 0xC50000", true, 0xC50000, 1280 * 720 * 4},
+        {"display buffer 0", true, 0x10000, 1280 * 720 * 4},
+        {"display buffer 1", true, 0x394000, 1280 * 720 * 4},
+        {"fragment program", true, 0x740040, 256},
+    };
+    for (const Region& r : regions)
+        probe_region(r);
+    for (uint32_t base : {0x01318100u, 0x00E18100u}) {
+        char name[32];
+        std::snprintf(name, sizeof name, "quad1@%07X", base);
+        probe_quad(name, base, true);
+        std::snprintf(name, sizeof name, "quad2@%07X", base + 0x100);
+        probe_quad(name, base + 0x100, false);
+    }
+}
+
 /* One banner line, first in every log, so a diagnostic bundle always says
  * which build produced it. */
 struct Startup {
@@ -168,6 +246,11 @@ struct Startup {
             const double period = std::atof(e);
             if (period > 0)
                 std::thread(stacks_thread, period).detach();
+        }
+        if (const char* e = std::getenv("DIVINEBLADE_PROBE")) {
+            const double seconds = std::atof(e);
+            if (seconds > 0)
+                std::thread(probe_thread, seconds).detach();
         }
         if (env_on("DIVINEBLADE_FULLSCREEN") && rsx_out_set_borderless)
             std::thread(fullscreen_thread).detach();

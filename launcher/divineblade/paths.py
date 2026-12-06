@@ -27,19 +27,14 @@ def appdir() -> Path | None:
     return stable_appdir(Path(value)) if value else None
 
 
-def stable_appdir(real: Path) -> Path:
-    """A mounted AppImage lives at a new /tmp/.mount_XXXX on every start. The
-    build records the paths it was configured with (CMake's source directory,
-    the compiler, every header), so a moving payload breaks the configured
-    build and makes ninja rebuild everything. The data folder's ``appimage``
-    link points at the payload of the running launcher, and every path the
-    build sees goes through it."""
-    link = data_dir() / "appimage"
+def stable_link(name: str, real: Path) -> Path:
+    """``data_dir()/name``, a symlink to ``real`` (made or moved atomically); ``real`` itself if no link can be made."""
+    link = data_dir() / name
     try:
         if link.is_symlink() and os.readlink(link) == str(real):
             return link
         link.parent.mkdir(parents=True, exist_ok=True)
-        tmp = link.with_name(f".appimage.{os.getpid()}")
+        tmp = link.with_name(f".{name}.{os.getpid()}")
         if tmp.is_symlink() or tmp.exists():
             tmp.unlink()
         tmp.symlink_to(real, target_is_directory=True)
@@ -47,6 +42,16 @@ def stable_appdir(real: Path) -> Path:
         return link
     except OSError:
         return real
+
+
+def stable_appdir(real: Path) -> Path:
+    """A mounted AppImage lives at a new /tmp/.mount_XXXX on every start. The
+    build records the paths it was configured with (CMake's source directory,
+    the compiler, every header), so a moving payload breaks the configured
+    build and makes ninja rebuild everything. The data folder's ``appimage``
+    link points at the payload of the running launcher, and every path the
+    build sees goes through it."""
+    return stable_link("appimage", real)
 
 
 def stable(path) -> str:
@@ -63,11 +68,38 @@ def appimage_file() -> Path | None:
     return Path(value) if value else None
 
 
-def source_root() -> Path:
-    """The directory holding VERSION, ps3recomp.pin, port/ and launcher/."""
+def bundled_app() -> Path | None:
+    """The app files (VERSION, BASE_ID, port/, launcher/) the AppImage was built with."""
     root = appdir()
-    if root and (root / "app" / "VERSION").exists():
-        return root / "app"
+    return root / "app" if root and (root / "app" / "VERSION").exists() else None
+
+
+def app_update_dir() -> Path:
+    """Where a small update keeps its newer app files (updater.py): AppRun starts the launcher from here when
+    they belong to the running AppImage's base and are newer than its own."""
+    return data_dir() / "app"
+
+
+def active_app() -> Path | None:
+    """The app files this launcher runs from, as AppRun chose them (DIVINEBLADE_APP_ROOT), else the bundled ones."""
+    chosen = os.environ.get("DIVINEBLADE_APP_ROOT")
+    if chosen and (Path(chosen) / "VERSION").exists():
+        return Path(chosen)
+    return bundled_app()
+
+
+def running_app_update() -> bool:
+    chosen = active_app()
+    return bool(chosen and chosen.resolve() == app_update_dir().resolve())
+
+
+def source_root() -> Path:
+    """The directory holding VERSION, ps3recomp.pin, port/ and launcher/. In the AppImage, through the data
+    folder's ``source`` link: the build's recorded paths stay the same whether the bundled app files or a small
+    update's are in use, so switching between them rebuilds only what changed."""
+    chosen = active_app()
+    if chosen:
+        return stable_link("source", Path(stable(chosen)))
     return Path(__file__).resolve().parents[2]
 
 

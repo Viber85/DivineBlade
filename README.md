@@ -31,7 +31,7 @@ No compiler, Python or development packages are needed: the AppImage carries eve
 | Build | Lift PPU, lift SPU and build, separately or in order; job count from available RAM, optimization level, backtraces |
 | Run | Renderer (Vulkan / Legacy / Null), resolution, fullscreen, extra environment variables |
 | Tests | System check, runtime smoke tests (null and Vulkan), game boot test with boot stages, fps and unlifted SPU programs, renderer comparison, diagnostics export to a zip |
-| Update | Checking for new releases (stable or pre-release), installing with SHA-256 verification, rolling back to the previous version |
+| Update | Checking for new releases (stable or pre-release), installing with SHA-256 verification, rolling back to the previous version. Most updates are small (launcher and port sources only, a few hundred KB); the whole AppImage is downloaded only when the toolchain or runtime changed |
 
 Every step remembers the inputs it succeeded with: the EBOOT, the pinned runtime, the lifter options and the port's code. After an update only the steps whose inputs changed run again.
 
@@ -59,6 +59,8 @@ Data lives in `~/.local/share/DivineBlade`:
 - `runs/`: logs of every run
 - `hdd0/`: the game's `/dev_hdd0`, with saves
 - `spu_misses/`: SPU programs the lift does not cover yet, saved for the next lift; also game code, never share them
+- `app/`, `app.previous/`: the launcher and port sources of the last small update and the one before
+- `appimage`, `source`: links to the running AppImage's files and the app files in use, so the build's paths stay the same
 - `diagnostics/`: zips for reporting problems; they contain logs only
 
 ## How it is built

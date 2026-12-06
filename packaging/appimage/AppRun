@@ -7,14 +7,27 @@ HERE="$(dirname "$(readlink -f "${0}")")"
 export APPDIR="${APPDIR:-$HERE}"
 export PATH="$APPDIR/python/bin:$APPDIR/toolchain/llvm/bin:$PATH"
 export PYTHONNOUSERSITE=1
-export PYTHONPATH="$APPDIR/app/launcher"
+DATA="${DIVINEBLADE_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/DivineBlade}"
+# The app files: the AppImage's own, or a small update's (launcher/divineblade/updater.py) when those belong to
+# this AppImage's base, are newer, were not turned off after failing to start, and import.
+APP_ROOT="$APPDIR/app"
+UPD="$DATA/app"
+if [ -z "${DIVINEBLADE_NO_APP_UPDATE:-}" ] && [ -f "$UPD/VERSION" ] && [ ! -e "$UPD/DISABLED" ] \
+   && [ -s "$APPDIR/app/BASE_ID" ] && cmp -s "$UPD/BASE_ID" "$APPDIR/app/BASE_ID"; then
+    own="$(cat "$APPDIR/app/VERSION")" upd="$(cat "$UPD/VERSION")"
+    if [ "$own" != "$upd" ] && [ "$(printf '%s\n%s\n' "$own" "$upd" | sort -V | tail -n1)" = "$upd" ] \
+       && PYTHONPATH="$UPD/launcher" "$APPDIR/python/bin/python3" -c "import divineblade.cli" >/dev/null 2>&1; then
+        APP_ROOT="$UPD"
+    fi
+fi
+export DIVINEBLADE_APP_ROOT="$APP_ROOT"
+export PYTHONPATH="$APP_ROOT/launcher"
 # Tcl/Tk's script libraries (tcl9.0, tk9.0; tcl8.6, tk8.6 in older Python builds).
 export TCL_LIBRARY="$(ls -d "$APPDIR"/python/lib/tcl[0-9].[0-9]* 2>/dev/null | head -n1)"
 export TK_LIBRARY="$(ls -d "$APPDIR"/python/lib/tk[0-9].[0-9]* 2>/dev/null | head -n1)"
 # Started from a file manager there is no terminal: keep the output where the player can find it.
 if [ $# -eq 0 ] && [ ! -t 2 ]; then
-    LOGDIR="${DIVINEBLADE_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/DivineBlade}"
-    mkdir -p "$LOGDIR" 2>/dev/null && exec >>"$LOGDIR/launcher-output.log" 2>&1
-    echo "=== $(date) DivineBlade start: $*"
+    mkdir -p "$DATA" 2>/dev/null && exec >>"$DATA/launcher-output.log" 2>&1
+    echo "=== $(date) DivineBlade start: $* (app files: $APP_ROOT)"
 fi
 exec "$APPDIR/python/bin/python3" -m divineblade "$@"

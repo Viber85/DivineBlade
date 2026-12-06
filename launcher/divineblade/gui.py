@@ -307,8 +307,10 @@ class App:
         self.notes = tk.Text(page, height=16, bg=PANEL, fg=FG, relief="flat", wrap="word")
         self.notes.pack(fill="both", expand=True, pady=6)
         ttk.Label(page, text=(
-            "An update replaces only the AppImage. The game's lift and build stay; after an update only the steps "
-            "whose inputs changed (runtime, lifter, port code) run again."), style="Hint.TLabel", wraplength=1000,
+            "Most updates are small: only the launcher and the port's sources, a few hundred KB, kept in the data "
+            "folder next to the AppImage's own. The whole AppImage is downloaded only when the toolchain or the "
+            "runtime changes. The game's lift and build stay; after an update only the steps whose inputs changed "
+            "run again."), style="Hint.TLabel", wraplength=1000,
             justify="left").pack(anchor="w")
 
     # --- state ---------------------------------------------------------------
@@ -546,7 +548,8 @@ class App:
         self.notes.delete("1.0", "end")
         if release:
             self.update_banner.configure(text=f"Version {release.version} available ›")
-            self.notes.insert("1.0", f"Version {release.version}{' (pre-release)' if release.prerelease else ''}\n\n{release.notes}")
+            self.notes.insert("1.0", f"Version {release.version}{' (pre-release)' if release.prerelease else ''}\n"
+                                     f"{release.summary}\n\n{release.notes}")
             self.install_button.configure(state="normal" if updater.can_self_update() else "disabled")
         else:
             self.update_banner.configure(text="")

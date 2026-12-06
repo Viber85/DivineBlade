@@ -180,14 +180,16 @@ class StableAppdirTests(Temp):
             (self.dir / name / "app" / "port").mkdir(parents=True)
             (self.dir / name / "app" / "VERSION").write_text("9.9.9")
         link = self.dir / "data" / "appimage"
+        source = self.dir / "data" / "source"
         with mock.patch.dict(os.environ, {"APPDIR": str(self.dir / "mount_a")}):
-            self.assertEqual(paths.port_dir(), link / "app" / "port")
+            self.assertEqual(paths.port_dir(), source / "port")
+            self.assertEqual(os.readlink(source), str(link / "app"))
             self.assertEqual(os.readlink(link), str(self.dir / "mount_a"))
             self.assertEqual(paths.stable(self.dir / "mount_a" / "python" / "bin" / "python3"),
                              str(link / "python" / "bin" / "python3"))
             self.assertEqual(paths.stable("/usr/bin/cc"), "/usr/bin/cc")
         with mock.patch.dict(os.environ, {"APPDIR": str(self.dir / "mount_b")}):
-            self.assertEqual(paths.port_dir(), link / "app" / "port")
+            self.assertEqual(paths.port_dir(), source / "port")
             self.assertEqual(os.readlink(link), str(self.dir / "mount_b"))
 
     def test_cmake_home(self):
@@ -196,6 +198,79 @@ class StableAppdirTests(Temp):
         self.assertIsNone(pipeline.cmake_home(bdir))
         (bdir / "CMakeCache.txt").write_text("FOO:BOOL=ON\nCMAKE_HOME_DIRECTORY:INTERNAL=/tmp/.mount_x/app/port\n")
         self.assertEqual(pipeline.cmake_home(bdir), "/tmp/.mount_x/app/port")
+
+
+class AppUpdateTests(Temp):
+    """Small updates: app files unpacked into the data folder, for the running AppImage's base only."""
+
+    def setUp(self):
+        super().setUp()
+        self.mount = self.dir / "mount"
+        self.make_app(self.mount / "app", "1.0.0", "base-a")
+        patcher = mock.patch.dict(os.environ, {"APPDIR": str(self.mount)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ.pop("DIVINEBLADE_APP_ROOT", None)
+
+    @staticmethod
+    def make_app(root: Path, version: str, base: str) -> None:
+        (root / "launcher" / "divineblade").mkdir(parents=True, exist_ok=True)
+        (root / "launcher" / "divineblade" / "__main__.py").write_text("")
+        (root / "port").mkdir(exist_ok=True)
+        (root / "port" / "hs_port.cpp").write_text(version)
+        (root / "VERSION").write_text(version + "\n")
+        (root / "BASE_ID").write_text(base + "\n")
+
+    def archive(self, version: str, base: str = "base-a") -> Path:
+        import tarfile
+
+        src = self.dir / f"src-{version}-{base}"
+        self.make_app(src, version, base)
+        out = self.dir / f"app-{version}-{base}.tar.gz"
+        with tarfile.open(out, "w:gz") as tar:
+            for path in sorted(src.rglob("*")):
+                tar.add(path, arcname=path.relative_to(src).as_posix(), recursive=False)
+        return out
+
+    def test_install_rollback_and_refusals(self):
+        from divineblade import paths
+
+        self.assertEqual(updater.base_id(), "base-a")
+        self.assertFalse(updater.app_update_applies())
+        target = updater.install_app_archive(self.archive("1.1.0"))
+        self.assertEqual((target / "VERSION").read_text().strip(), "1.1.0")
+        self.assertTrue(updater.app_update_applies())
+        updater.install_app_archive(self.archive("1.2.0"))
+        self.assertEqual((paths.app_update_dir() / "VERSION").read_text().strip(), "1.2.0")
+        self.assertEqual((self.dir / "data" / "app.previous" / "VERSION").read_text().strip(), "1.1.0")
+        with self.assertRaises(updater.UpdateError):
+            updater.install_app_archive(self.archive("1.3.0", base="base-b"))
+        with self.assertRaises(updater.UpdateError):
+            updater.install_app_archive(self.archive("0.9.0"))
+        self.assertEqual((paths.app_update_dir() / "VERSION").read_text().strip(), "1.2.0")
+        updater.rollback()
+        self.assertEqual((paths.app_update_dir() / "VERSION").read_text().strip(), "1.1.0")
+
+    def test_source_link_follows_the_chosen_app_files(self):
+        from divineblade import paths
+
+        updater.install_app_archive(self.archive("1.1.0"))
+        source = self.dir / "data" / "source"
+        self.assertEqual(paths.port_dir(), source / "port")
+        self.assertEqual(os.readlink(source), str(self.dir / "data" / "appimage" / "app"))
+        with mock.patch.dict(os.environ, {"DIVINEBLADE_APP_ROOT": str(paths.app_update_dir())}):
+            self.assertTrue(paths.running_app_update())
+            self.assertEqual(paths.port_dir(), source / "port")
+            self.assertEqual(os.readlink(source), str(paths.app_update_dir()))
+            self.assertTrue(updater.disable_app_update("test"))
+            self.assertTrue((paths.app_update_dir() / "DISABLED").exists())
+
+    def test_base_id_is_stable_and_follows_packaging(self):
+        spec = importlib.util.spec_from_file_location("base_id", ROOT / "packaging" / "base_id.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.assertEqual(module.base_id(ROOT), module.base_id(ROOT))
+        self.assertRegex(module.base_id(ROOT), r"^[0-9a-f]{20}$")
 
 
 class RawSpuTests(Temp):

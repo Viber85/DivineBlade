@@ -226,7 +226,7 @@ TESTS = {
 
 
 # ps3recomp diagnostics the boot test turns on (docs/DIAGNOSTICS.md in ps3recomp).
-BOOT_TRACE_ENV = {"LV2_ERRDBG": "1", "PS3_HLE_TRACE": "6000"}
+BOOT_TRACE_ENV = {"LV2_ERRDBG": "1", "PS3_HLE_TRACE": "3000"}
 
 
 def run_test(job: Job, settings: Settings, name: str) -> list[Check]:
@@ -242,9 +242,11 @@ def run_test(job: Job, settings: Settings, name: str) -> list[Check]:
         # Every thread's guest call chain, a few times during the test: where the game waits when it stops
         # making progress (port/hs_port.cpp, DIVINEBLADE_STACKS). Also every failing lv2 syscall (deduped)
         # and the first library calls with their arguments and callers: what the game asks for before it stalls.
+        # And once, what the first screen is made of in memory (DIVINEBLADE_PROBE).
         period = max(5, settings.test_seconds // 8)
         report = run.run_game(job, settings, seconds=settings.test_seconds, kind="boot-test",
-                              extra_env=BOOT_TRACE_ENV | {"DIVINEBLADE_STACKS": str(period)})
+                              extra_env=BOOT_TRACE_ENV | {"DIVINEBLADE_STACKS": str(period),
+                                                          "DIVINEBLADE_PROBE": str(max(5, min(20, settings.test_seconds // 2)))})
         checks = [boot_verdict(report)]
         summary = report.fps_summary(skip_seconds=report.reached.get("first_frame", 0) + 5)
         if summary:

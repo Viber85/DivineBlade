@@ -25,6 +25,8 @@ mkdir -p "$APPDIR"/{app,smoke,toolchain}
 cp "$REPO/VERSION" "$REPO/ps3recomp.pin" "$REPO/LICENSE" "$REPO/NOTICE.md" "$APPDIR/app/"
 cp -r "$REPO/port" "$REPO/launcher" "$APPDIR/app/"
 find "$APPDIR/app" -name __pycache__ -prune -exec rm -rf {} +
+# What the rest of the AppImage is made from: a small update's app files run only on the same base.
+python3 "$REPO/packaging/base_id.py" "$REPO" > "$APPDIR/app/BASE_ID"
 
 # ps3recomp at the pin: its tools (the lifters) and the sources the port compiles.
 pin="$(sed -n 's/^commit=//p' "$REPO/ps3recomp.pin")"
@@ -55,5 +57,20 @@ ln -s divineblade.png "$APPDIR/.DirIcon"
 
 du -sh "$APPDIR"/* | sort -h
 ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGETOOL" --no-appstream "$APPDIR" "$OUT"
+
+# The app files alone, for small updates (launcher/divineblade/updater.py), and their description.
+APP_ARCHIVE="$(dirname "$OUT")/DivineBlade-app.tar.gz"
+tar --sort=name --owner=0 --group=0 --numeric-owner -C "$APPDIR/app" -czf "$APP_ARCHIVE" .
+python3 - "$APP_ARCHIVE" "$APPDIR/app" > "$(dirname "$OUT")/DivineBlade-app.json" <<'PY'
+import hashlib, json, os, sys
+archive, app = sys.argv[1], sys.argv[2]
+print(json.dumps({
+    "version": open(os.path.join(app, "VERSION")).read().strip(),
+    "base_id": open(os.path.join(app, "BASE_ID")).read().strip(),
+    "sha256": hashlib.sha256(open(archive, "rb").read()).hexdigest(),
+    "size": os.path.getsize(archive),
+}, indent=2))
+PY
+cat "$(dirname "$OUT")/DivineBlade-app.json"
 sha256sum "$OUT" | awk -v n="$(basename "$OUT")" '{print $1 "  " n}' > "$OUT.sha256"
 ls -la "$OUT" "$OUT.sha256"

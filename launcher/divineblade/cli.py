@@ -99,11 +99,14 @@ def cmd_update(settings: Settings, args) -> int:
     if args.rollback:
         print(f"Rolled back: {updater.rollback()}")
         return 0
+    if args.app_archive:
+        print(f"Installed: {updater.install_app_archive(Path(args.app_archive))}. Start DivineBlade again.")
+        return 0
     release = updater.check(args.channel or settings.update_channel)
     if not release:
         print(f"No newer version (current {__version__}).")
         return 0
-    print(f"New version: {release.version}\n{release.notes}")
+    print(f"New version: {release.version}\n{release.summary}\n{release.notes}")
     if args.check:
         return 0
     updater.install(release, lambda f, text: print(f"[{f * 100:5.1f}%] {text}", flush=True))
@@ -162,7 +165,11 @@ def run_gui() -> int:
     except Exception:  # noqa: BLE001
         import traceback
 
-        report_crash(traceback.format_exc())
+        text = traceback.format_exc()
+        if paths.running_app_update() and updater.disable_app_update(text):
+            text += ("\nThe launcher was running from a small update that failed to start. It is turned off: "
+                     "start DivineBlade again to use the AppImage's own version.")
+        report_crash(text)
         return 1
 
 
@@ -189,10 +196,11 @@ def main(argv=None) -> int:
     p = sub.add_parser("test", help="run tests")
     p.add_argument("names", nargs="+", choices=list(checks.TESTS))
     p.add_argument("--seconds", type=int)
-    p = sub.add_parser("update", help="check for and install a new AppImage version")
+    p = sub.add_parser("update", help="check for and install a new version")
     p.add_argument("--check", action="store_true", help="only check")
     p.add_argument("--channel", choices=["stable", "prerelease"])
     p.add_argument("--rollback", action="store_true", help="roll back to the previous version")
+    p.add_argument("--app-archive", help="install app files from a local DivineBlade-app.tar.gz")
     sub.add_parser("export", help="save diagnostics to a zip")
     args = parser.parse_args(argv)
 
