@@ -168,12 +168,70 @@ void stacks_thread(double period)
  * repeats while it waits for something that never comes. Same shadow stack, its own signal (SIGRTMIN+7). The
  * handler only copies the chain; the sampling thread counts. */
 constexpr unsigned kProfileFrames = 28;
+
+/* Call edges: while a thread's g_ds_cov is set, the lift's frame guard (port/CMakeLists.txt) calls ds_cov_hit for
+ * every lifted call on it, and the edge (caller, callee) is counted in that thread's own table: no locks, one
+ * writer. The profiler's signal turns it on and off on each thread. Unlike the samples, which land where a thread
+ * spends its time (its waits), the edges show every call it makes, however short: the main loop's whole frame. */
+struct EdgeTable {
+    static constexpr unsigned kSize = 1u << 15;
+    uint64_t key[kSize];
+    uint32_t count[kSize];
+    unsigned used, dropped;
+    long tid;
+};
+constexpr int kEdgeTables = 24;
+EdgeTable* g_edges = nullptr;
+std::atomic<int> g_edge_next{0};
+std::atomic<int> g_edge_phase{0};  // 0 off, 1 recording, 2 stopped
+__thread int t_edge_slot = -1;
+} // namespace
+
+extern "C" {
+__thread unsigned char g_ds_cov = 0;
+
+void ds_cov_hit(unsigned callee)
+{
+    const int slot = t_edge_slot;
+    if (slot < 0 || g_edge_phase.load(std::memory_order_relaxed) != 1)
+        return;
+    EdgeTable& t = g_edges[slot];
+    const unsigned depth = g_ds_sp < 8192u ? g_ds_sp : 8192u;
+    const uint64_t key = (uint64_t)(depth ? g_ds_stk[depth - 1] : 0u) << 32 | callee;
+    for (uint32_t h = (uint32_t)((key * 0x9E3779B97F4A7C15ull) >> 49), n = 0; n < 64; h = (h + 1) & (EdgeTable::kSize - 1), ++n) {
+        if (t.key[h] == key) {
+            ++t.count[h];
+            return;
+        }
+        if (!t.count[h]) {
+            t.key[h] = key;
+            t.count[h] = 1;
+            ++t.used;
+            return;
+        }
+    }
+    ++t.dropped;
+}
+}
+
+namespace {
 std::atomic<unsigned> g_prof_depth{0};
 std::atomic<int> g_prof_ready{0};
 unsigned g_prof_chain[kProfileFrames];
 
 void profile_handler(int)
 {
+    const int phase = g_edge_phase.load(std::memory_order_relaxed);
+    if (phase == 1 && t_edge_slot < 0 && g_ds_sp) {
+        const int slot = g_edge_next.fetch_add(1);
+        if (slot < kEdgeTables) {
+            g_edges[slot].tid = (long)syscall(SYS_gettid);
+            t_edge_slot = slot;
+            g_ds_cov = 1;
+        }
+    } else if (phase == 2) {
+        g_ds_cov = 0;
+    }
     const unsigned sp = g_ds_sp, depth = sp < 8192u ? sp : 8192u;
     unsigned n = 0;
     for (unsigned i = depth; i > 0 && n < kProfileFrames; --i)
@@ -190,6 +248,10 @@ void profile_thread(double start)
     const int sig = SIGRTMIN + 7;
     sigaction(sig, &sa, nullptr);
     std::this_thread::sleep_for(std::chrono::duration<double>(start));
+    g_edges = static_cast<EdgeTable*>(std::calloc(kEdgeTables, sizeof(EdgeTable)));
+    const unsigned flips_before = cellGcm_flip_request_count();
+    if (g_edges)
+        g_edge_phase.store(1);
     const pid_t pid = getpid();
     const long self = (long)syscall(SYS_gettid);
     struct Thread { std::string name; unsigned samples = 0; std::map<std::vector<unsigned>, unsigned> chains; };
@@ -232,6 +294,8 @@ void profile_thread(double start)
         closedir(dir);
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
+    g_edge_phase.store(2);
+    const unsigned frames = cellGcm_flip_request_count() - flips_before;
     std::fprintf(stderr, "[profile] === guest call chains, 4 s from %.0f s (innermost first) ===\n", start);
     for (auto& [tid, t] : threads) {
         std::fprintf(stderr, "[profile] thread %ld %s: %u samples, %zu distinct chains\n", tid, t.name.c_str(),
@@ -250,6 +314,24 @@ void profile_thread(double start)
             std::fprintf(stderr, "[profile]   %5.1f%% %5u:%s\n", 100.0 * top[i].first / t.samples, top[i].first,
                          line.c_str());
         }
+    }
+    const int tables = std::min(g_edge_next.load(), kEdgeTables);
+    std::fprintf(stderr, "[edges] === lifted calls in the same 4 s, %u frames (caller -> callee: calls) ===\n", frames);
+    for (int i = 0; g_edges && i < tables; ++i) {
+        EdgeTable& t = g_edges[i];
+        auto named = threads.find(t.tid);
+        std::fprintf(stderr, "[edges] thread %ld %s: %u distinct edges%s\n", t.tid,
+                     named != threads.end() ? named->second.name.c_str() : "?", t.used,
+                     t.dropped ? " (table full, some dropped)" : "");
+        std::vector<std::pair<uint32_t, uint64_t>> top;
+        for (unsigned h = 0; h < EdgeTable::kSize; ++h)
+            if (t.count[h])
+                top.emplace_back(t.count[h], t.key[h]);
+        std::sort(top.begin(), top.end(),
+                  [](auto& a, auto& b) { return a.first > b.first || (a.first == b.first && a.second < b.second); });
+        for (size_t k = 0; k < top.size() && k < 400; ++k)
+            std::fprintf(stderr, "[edges]   %08X -> %08X: %u\n", (unsigned)(top[k].second >> 32),
+                         (unsigned)top[k].second, top[k].first);
     }
     std::fflush(stderr);
 }

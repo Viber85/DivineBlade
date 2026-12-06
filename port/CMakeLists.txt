@@ -131,6 +131,28 @@ add_executable(divineblade
     "${PS3RECOMP_DIR}/runtime/ppu/tests/boot_main.cpp"   # the toolkit's instrumented boot harness
     hs_port.cpp
 )
+# The lift's fixed header with one addition to the shadow stack's frame guard: while a thread's g_ds_cov is set,
+# every lifted call on that thread also records its caller -> callee edge (hs_port.cpp, DIVINEBLADE_PROFILE).
+# One thread-local load per call otherwise. Taken from the pinned ps3recomp at configure time; if the guard's text
+# is not the expected one, the header is used unchanged and the edge recording reads as empty.
+set(_lift_h "${PS3RECOMP_DIR}/include/ps3emu/ppu_lift.h")
+file(READ "${_lift_h}" _lift)
+set(_guard "struct DsFrame { DsFrame(unsigned a){ if (g_ds_sp < 8192u) g_ds_stk[g_ds_sp] = a; ++g_ds_sp; }")
+string(FIND "${_lift}" "${_guard}" _at)
+if(_at GREATER -1)
+    string(REPLACE "${_guard}"
+        "extern \"C\" { extern DS_TLS unsigned char g_ds_cov; void ds_cov_hit(unsigned callee); }\nstruct DsFrame { DsFrame(unsigned a){ if (__builtin_expect(g_ds_cov, 0)) ds_cov_hit(a); if (g_ds_sp < 8192u) g_ds_stk[g_ds_sp] = a; ++g_ds_sp; }"
+        _lift "${_lift}")
+    set(_override "${CMAKE_BINARY_DIR}/lift_override")
+    file(MAKE_DIRECTORY "${_override}/ps3emu")
+    file(CONFIGURE OUTPUT "${_override}/ps3emu/ppu_lift.h" CONTENT "${_lift}" @ONLY)
+    target_include_directories(divineblade BEFORE PRIVATE "${_override}")
+    message(STATUS "DivineBlade: call-edge recording in the shadow stack's frame guard")
+else()
+    message(WARNING "DivineBlade: ppu_lift.h's frame guard changed; no call-edge recording")
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_lift_h}")
+
 target_include_directories(divineblade PRIVATE
     "${RECOMP_DIR}"
     "${PS3RECOMP_DIR}/include"
