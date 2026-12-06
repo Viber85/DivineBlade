@@ -245,6 +245,20 @@ def executable() -> Path:
     return build_dir() / "divineblade"
 
 
+def runtime_identity() -> str:
+    """Identify the packaged base, or an external prebuilt runtime at the same path."""
+    app = paths.bundled_app()
+    if app and (app / "BASE_ID").is_file():
+        return (app / "BASE_ID").read_text().strip()
+    runtime = paths.runtime_build_dir()
+    if runtime:
+        archive = runtime / "libps3recomp_runtime.a"
+        if archive.exists():
+            st = archive.stat()
+            return f"{st.st_size}:{st.st_mtime_ns}"
+    return "source"
+
+
 def build_inputs(settings: Settings) -> dict:
     tc = paths.toolchain()
     return {
@@ -254,6 +268,8 @@ def build_inputs(settings: Settings) -> dict:
         "lift_ppu": (stamp("lift-ppu").read() or {}).get("inputs"),
         "lift_spu": (stamp("lift-spu").read() or {}).get("inputs"),
         "runtime": str(paths.runtime_build_dir() or "source"),
+        # Same path across AppImage updates is not proof of the same runtime.
+        "runtime_base": runtime_identity(),
         "toolchain": [tc["cc"], tc["cxx"], tc["cflags"], tc["cxxflags"], tc["ldflags"]],
         "optimize": settings.optimize,
         "shadow_stack": settings.shadow_stack,
@@ -292,6 +308,7 @@ def build(job: Job, settings: Settings, force: bool = False) -> Path:
         "toolchain": inputs["toolchain"],
         "ps3recomp": str(ps3recomp),
         "runtime": inputs["runtime"],
+        "runtime_base": inputs["runtime_base"],
         "optimize": settings.optimize,
         "shadow": settings.shadow_stack,
         "version": __version__,
@@ -301,7 +318,7 @@ def build(job: Job, settings: Settings, force: bool = False) -> Path:
             shutil.rmtree(bdir, ignore_errors=True)
         elif configured and cmake_home(bdir) != str(paths.port_dir()):
             # Configured from another place (an AppImage mount of an older launcher): CMake refuses to
-            # reconfigure, so start the configuration again. The objects stay; ninja decides what to rebuild.
+            # reconfigure, so start the configuration again. This can require a clean rebuild.
             job.log(f"Build: configured from {cmake_home(bdir)}, configuring again")
             (bdir / "CMakeCache.txt").unlink(missing_ok=True)
             shutil.rmtree(bdir / "CMakeFiles", ignore_errors=True)
@@ -328,6 +345,8 @@ def build(job: Job, settings: Settings, force: bool = False) -> Path:
         cache.write_text(fingerprint(configure_args))
 
     jobs = settings.build_jobs or default_jobs()
+    if configured and not force:
+        job.log("Build: incremental (Ninja reuses unchanged objects).")
     job.log(f"Build: {jobs} parallel jobs ({memory_available_gb():.1f} GB of RAM free)")
 
     def on_line(line: str) -> None:
@@ -369,6 +388,10 @@ def status(settings: Settings) -> dict[str, str]:
                 result[name] = "ok" if st.matches(inputs_fn()) else "stale"
             except Exception:  # noqa: BLE001 - a status read must never fail the UI
                 result[name] = "stale"
+    # A stale/missing lift also makes its dependent build stale, even when the
+    # last build stamp still matches the old lift's stamp.
+    if result["build"] == "ok" and any(result[k] != "ok" for k in ("lift-ppu", "lift-spu")):
+        result["build"] = "stale"
     return result
 
 

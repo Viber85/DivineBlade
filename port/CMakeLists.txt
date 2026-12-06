@@ -119,12 +119,31 @@ if(DIVINEBLADE_SPU)
     endif()
 endif()
 
+# --- Heavenly Sword memory compatibility (port-only overlay) ----------------
+# Generate the two replacement sources without changing the shipped SDK or its
+# static archive. Providing every symbol from sys_memory.c directly prevents
+# the archive's original sys_memory object from being extracted by the linker.
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+set(_hs_memory_dir "${CMAKE_BINARY_DIR}/hs_memory_overlay")
+execute_process(
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/hs_memory_overlay.py"
+            "${PS3RECOMP_DIR}" "${_hs_memory_dir}"
+    RESULT_VARIABLE _hs_memory_rc)
+if(NOT _hs_memory_rc EQUAL 0)
+    message(FATAL_ERROR "Heavenly Sword memory overlay did not match the pinned ps3recomp")
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/hs_memory_overlay.py"
+    "${PS3RECOMP_DIR}/runtime/syscalls/sys_memory.c"
+    "${PS3RECOMP_DIR}/runtime/ppu/ppu_loader.cpp")
+
 # --- The executable ----------------------------------------------------------
 add_executable(divineblade
     ${RECOMP_SOURCES}
     ${SPU_SOURCES}
     "${HLE_NID_TABLE}"
-    "${PS3RECOMP_DIR}/runtime/ppu/ppu_loader.cpp"
+    "${_hs_memory_dir}/ppu_loader.cpp"
+    "${_hs_memory_dir}/sys_memory.c"
     "${PS3RECOMP_DIR}/runtime/ppu/ppu_hle.cpp"
     "${PS3RECOMP_DIR}/runtime/ppu/ppu_fs.cpp"
     "${PS3RECOMP_DIR}/runtime/ppu/ppu_sysprx.cpp"

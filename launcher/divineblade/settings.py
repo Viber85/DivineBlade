@@ -29,7 +29,7 @@ class Settings:
     shadow_stack: bool = True
     update_channel: str = "stable"
     check_updates_on_start: bool = True
-    test_seconds: int = 120
+    test_seconds: int = 180
     extra_env: str = ""  # KEY=VALUE lines passed to the game, for experiments
 
     @classmethod

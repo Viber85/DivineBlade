@@ -20,8 +20,8 @@ MILESTONES = [
     ("renderer", "Renderer started", re.compile(r"^\[rsx_out\] route|^\[rsx\] .*backend init OK")),
     ("guest", "Game main thread running", re.compile(r"^\[boot\] MAIN guest thread")),
     ("bootcheck", "Game checked its disc (cellGame BootCheck)", re.compile(r"^\[cellGame\] BootCheck")),
-    ("first_frame", "First game frame", None),  # from the stats lines: flips > 0
-    ("steady", "Game draws for 10 s without a break", None),  # 10 consecutive seconds with frames
+    ("first_frame", "First flip presented (visibility unverified)", None),
+    ("steady", "Flips presented for 10 s (visibility unverified)", None),
 ]
 STATS = re.compile(
     r"^\[divineblade-stats\] t=(?P<t>[\d.]+) flips=(?P<flips>\d+) presented=(?P<presented>\d+) "
@@ -31,6 +31,7 @@ PROBLEMS = re.compile(
     r"(unimplemented|not implemented|unknown nid|segmentation|access violation|\[crash\]|fatal|abort)", re.I
 )
 ROUTE = re.compile(r"^\[rsx_out\] route (\S+)")
+DISPLAY_PROBE = re.compile(r"^\[probe\]\s+display buffer ([01])\s+.*?nonzero=([\d.]+)%")
 # An SPU program the lift does not cover yet; the runtime dumps it (SPU_DUMP_MISS).
 SPU_MISS = re.compile(r"(?:dispatch MISS |PM NOT LIFTED \()fp=(0x[0-9A-Fa-f]+) size=(\d+)")
 
@@ -45,6 +46,7 @@ class RunReport:
     spu_misses: dict = field(default_factory=dict)  # fingerprint -> size
     exit_code: int | None = None
     duration: float = 0.0
+    display_probes: dict = field(default_factory=dict)  # fixed guest-memory samples; not a screenshot
 
     def furthest(self) -> str:
         last = "none"
@@ -76,7 +78,8 @@ class RunReport:
             "exit_code": self.exit_code,
             "duration": round(self.duration, 1),
             "fps": self.fps_summary(),
-        "spu_misses": self.spu_misses,
+            "spu_misses": self.spu_misses,
+            "display_probes": self.display_probes,
             "problems": dict(sorted(self.problems.items(), key=lambda kv: -kv[1])[:30]),
         }
 
@@ -101,14 +104,17 @@ class LogWatcher:
         m = ROUTE.search(line)
         if m and not self.report.route:
             self.report.route = m.group(1)
+        m = DISPLAY_PROBE.search(line)
+        if m:
+            self.report.display_probes[m.group(1)] = float(m.group(2))
         m = STATS.search(line)
         if m:
             t, fps, flips = float(m.group("t")), float(m.group("fps")), int(m.group("flips"))
             self.report.fps.append((t, fps))
             self.on_event("fps", fps)
-            if flips > 0:
+            if int(m.group("presented")) > 0 and flips > 0:
                 self._reach("first_frame")
-            self._steady = self._steady + 1 if fps > 0 else 0
+            self._steady = self._steady + 1 if fps > 0 and float(m.group("pfps")) > 0 else 0
             if self._steady >= 10:
                 self._reach("steady")
             return
@@ -193,6 +199,10 @@ def run_game(
     report = RunReport(log_path=run_dir / "game.log")
     watcher = LogWatcher(report, on_event)
     env = game_env(settings, renderer)
+    # Never apply this game's memory profile to the synthetic smoke ELF or
+    # an unverified game revision unless explicitly requested in extra_env.
+    elf = game.inspect_elf(Path(settings.eboot_elf))
+    env.setdefault("DIVINEBLADE_HS_MEMORY", "1" if elf.known else "0")
     env.update(extra_env or {})
     start = time.monotonic()
     job.log(f"Starting the game ({env['RSX_BACKEND']}, {env['RSX_W']}x{env['RSX_H']}), log: {report.log_path}")
@@ -229,6 +239,7 @@ def run_smoke(job: Job, settings: Settings, renderer: str) -> RunReport:
     env = game_env(settings, renderer, stats=False)
     env.pop("PS3_VFS_ROOT", None)
     env["DIVINEBLADE_FULLSCREEN"] = "0"
+    env["DIVINEBLADE_HS_MEMORY"] = "0"
     lines = []
     with open(report.log_path, "w") as log:
         def on_line(line: str) -> None:

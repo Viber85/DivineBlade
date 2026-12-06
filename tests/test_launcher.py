@@ -12,7 +12,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "launcher"))
 
-from divineblade import game, jobs, pipeline, run, settings, updater  # noqa: E402
+from divineblade import checks, game, jobs, pipeline, run, settings, updater  # noqa: E402
 
 
 def make_sfo(entries: dict) -> bytes:
@@ -321,12 +321,33 @@ class LogWatcherTests(unittest.TestCase):
         self.assertEqual(report.route, "vulkan")
         for key in ("runner", "elf", "renderer", "guest", "bootcheck", "first_frame", "steady"):
             self.assertIn(key, report.reached, key)
-        self.assertEqual(report.furthest(), "Game draws for 10 s without a break")
+        self.assertEqual(report.furthest(), "Flips presented for 10 s (visibility unverified)")
         self.assertEqual(report.problems["[hle] unimplemented NID 0x1234 in cellFoo"], 2)
         summary = report.fps_summary()
         self.assertAlmostEqual(summary["avg"], 30.0)
         self.assertEqual(summary["seconds"], 12)
-        self.assertIn(("milestone", "First game frame"), events)
+        self.assertIn(("milestone", "First flip presented (visibility unverified)"), events)
+
+    def test_black_buffer_not_success(self):
+        report = run.RunReport(log_path=Path("x"))
+        watcher = run.LogWatcher(report)
+        for i in range(1, 12):
+            watcher(f"[divineblade-stats] t={i}.0 flips={i*60} presented={i*60} fps=60.0 present_fps=60.0")
+        self.assertIn("steady", report.reached)
+        self.assertIsNone(checks.boot_verdict(report).ok)
+        for i in range(2):
+            watcher(f"[probe] display buffer {i} ea=0xC0010000 size=3686400 nonzero=0.0% mean bytes 0.0 0.0 0.0 0.0")
+        self.assertFalse(checks.boot_verdict(report).ok)
+        watcher("[probe] display buffer 1 ea=0xC0394000 size=3686400 nonzero=42.0%")
+        self.assertIsNone(checks.boot_verdict(report).ok)
+
+    def test_flips_without_present_not_steady(self):
+        report = run.RunReport(log_path=Path("x"))
+        watcher = run.LogWatcher(report)
+        for i in range(1, 12):
+            watcher(f"[divineblade-stats] t={i}.0 flips={i*60} presented=0 fps=60.0 present_fps=0.0")
+        self.assertNotIn("first_frame", report.reached)
+        self.assertNotIn("steady", report.reached)
 
 
 class UpdaterTests(Temp):

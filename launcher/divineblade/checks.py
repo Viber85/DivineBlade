@@ -143,9 +143,12 @@ def boot_verdict(report: run.RunReport) -> Check:
     reached = report.reached
     if "steady" in reached:
         summary = report.fps_summary(skip_seconds=reached.get("first_frame", 0))
-        return Check("Game boot", True, f"The game draws frames; {summary.get('avg', 0):.1f} fps on average")
+        fps = summary.get("avg", 0)
+        if report.display_probes.keys() >= {"0", "1"} and not any(report.display_probes.values()):
+            return Check("Game boot", False, f"{fps:.1f} flip fps, but both sampled display buffers report 0.0% nonzero bytes. Visible boot not established.")
+        return Check("Game boot", None, f"{fps:.1f} flip fps; visible image/gameplay not verified (guest-buffer probes are not screenshots).")
     if "first_frame" in reached:
-        return Check("Game boot", None, "The game started drawing, but not steadily for 10 seconds")
+        return Check("Game boot", None, "Flips presented, but not steadily for 10 seconds; visible boot unverified")
     return Check("Game boot", False, f"Furthest stage: {report.furthest()}")
 
 
@@ -252,7 +255,7 @@ def run_test(job: Job, settings: Settings, name: str) -> list[Check]:
         checks = [boot_verdict(report)]
         summary = report.fps_summary(skip_seconds=report.reached.get("first_frame", 0) + 5)
         if summary:
-            checks.append(Check("FPS", None if summary["avg"] < 30 else True,
+            checks.append(Check("Flip FPS (not gameplay)", None,
                                 f"average {summary['avg']:.1f}, median {summary['median']:.1f}, "
                                 f"1% low {summary['low_1pct']:.1f}, range {summary['min']:.0f}-{summary['max']:.0f}"))
         for key, label, _ in run.MILESTONES:
