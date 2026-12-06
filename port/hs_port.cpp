@@ -7,7 +7,12 @@
  * Game-specific code goes here, one clearly named function per concern, so a
  * change to the pinned runtime never has to be re-applied as a text patch.
  */
+#include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <map>
+#include <string>
+#include <vector>
 #include <cmath>
 #include <cstdint>
 #include <csignal>
@@ -157,6 +162,94 @@ void stacks_thread(double period)
     }
 }
 
+/* DIVINEBLADE_PROFILE=<seconds>: that long after start, for 4 s, every guest thread's whole call chain about
+ * every 2 ms, then the most frequent chains of each thread with their share of the samples. The stacks dump shows
+ * where a thread waits; this shows what it does between the waits: the main loop's frame, the polls a thread
+ * repeats while it waits for something that never comes. Same shadow stack, its own signal (SIGRTMIN+7). The
+ * handler only copies the chain; the sampling thread counts. */
+constexpr unsigned kProfileFrames = 28;
+std::atomic<unsigned> g_prof_depth{0};
+std::atomic<int> g_prof_ready{0};
+unsigned g_prof_chain[kProfileFrames];
+
+void profile_handler(int)
+{
+    const unsigned sp = g_ds_sp, depth = sp < 8192u ? sp : 8192u;
+    unsigned n = 0;
+    for (unsigned i = depth; i > 0 && n < kProfileFrames; --i)
+        g_prof_chain[n++] = g_ds_stk[i - 1];
+    g_prof_depth.store(sp, std::memory_order_relaxed);
+    g_prof_ready.store(1 + (int)n, std::memory_order_release);
+}
+
+void profile_thread(double start)
+{
+    struct sigaction sa = {};
+    sa.sa_handler = profile_handler;
+    sa.sa_flags = SA_RESTART;
+    const int sig = SIGRTMIN + 7;
+    sigaction(sig, &sa, nullptr);
+    std::this_thread::sleep_for(std::chrono::duration<double>(start));
+    const pid_t pid = getpid();
+    const long self = (long)syscall(SYS_gettid);
+    struct Thread { std::string name; unsigned samples = 0; std::map<std::vector<unsigned>, unsigned> chains; };
+    std::map<long, Thread> threads;
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+    while (std::chrono::steady_clock::now() < until) {
+        DIR* dir = opendir("/proc/self/task");
+        if (!dir)
+            return;
+        while (dirent* entry = readdir(dir)) {
+            const long tid = std::strtol(entry->d_name, nullptr, 10);
+            if (tid <= 0 || tid == self)
+                continue;
+            g_prof_ready.store(0, std::memory_order_relaxed);
+            if (syscall(SYS_tgkill, pid, tid, sig) != 0)
+                continue;
+            int ready = 0;
+            for (int spin = 0; spin < 200 && !(ready = g_prof_ready.load(std::memory_order_acquire)); ++spin)
+                std::this_thread::sleep_for(std::chrono::microseconds(10));
+            if (ready <= 1)
+                continue;  // no guest frames on this thread, or it did not answer in time
+            Thread& t = threads[tid];
+            if (t.name.empty()) {
+                char path[64], name[32] = "?";
+                std::snprintf(path, sizeof path, "/proc/self/task/%ld/comm", tid);
+                if (FILE* f = std::fopen(path, "r")) {
+                    if (std::fgets(name, sizeof name, f))
+                        name[std::strcspn(name, "\n")] = 0;
+                    std::fclose(f);
+                }
+                t.name = name;
+            }
+            ++t.samples;
+            ++t.chains[std::vector<unsigned>(g_prof_chain, g_prof_chain + (ready - 1))];
+        }
+        closedir(dir);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    std::fprintf(stderr, "[profile] === guest call chains, 4 s from %.0f s (innermost first) ===\n", start);
+    for (auto& [tid, t] : threads) {
+        std::fprintf(stderr, "[profile] thread %ld %s: %u samples, %zu distinct chains\n", tid, t.name.c_str(),
+                     t.samples, t.chains.size());
+        std::vector<std::pair<unsigned, const std::vector<unsigned>*>> top;
+        for (auto& [chain, count] : t.chains)
+            top.emplace_back(count, &chain);
+        std::sort(top.begin(), top.end(), [](auto& a, auto& b) { return a.first > b.first; });
+        for (size_t i = 0; i < top.size() && i < 25; ++i) {
+            std::string line;
+            char word[12];
+            for (unsigned addr : *top[i].second) {
+                std::snprintf(word, sizeof word, " %08X", addr);
+                line += word;
+            }
+            std::fprintf(stderr, "[profile]   %5.1f%% %5u:%s\n", 100.0 * top[i].first / t.samples, top[i].first,
+                         line.c_str());
+        }
+    }
+    std::fflush(stderr);
+}
+
 /* DIVINEBLADE_PROBE=<seconds>: once, that long after start, what the guest's first screen is made of. The
  * 0.1.6 boot logs show the game drawing one textured full-screen quad into an offscreen target and that target to
  * the display buffer, every frame, and the window staying black. This says which of the steps is empty: the
@@ -246,6 +339,11 @@ struct Startup {
             const double period = std::atof(e);
             if (period > 0)
                 std::thread(stacks_thread, period).detach();
+        }
+        if (const char* e = std::getenv("DIVINEBLADE_PROFILE")) {
+            const double start = std::atof(e);
+            if (start > 0)
+                std::thread(profile_thread, start).detach();
         }
         if (const char* e = std::getenv("DIVINEBLADE_PROBE")) {
             const double seconds = std::atof(e);
