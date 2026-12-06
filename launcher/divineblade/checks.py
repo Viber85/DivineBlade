@@ -226,7 +226,7 @@ TESTS = {
 
 
 # ps3recomp diagnostics the boot test turns on (docs/DIAGNOSTICS.md in ps3recomp).
-BOOT_TRACE_ENV = {"LV2_ERRDBG": "1", "PS3_HLE_TRACE": "3000"}
+BOOT_TRACE_ENV = {"LV2_ERRDBG": "1", "PS3_HLE_TRACE": "3000", "SPURS_KERN_WATCH": "1"}
 
 
 def run_test(job: Job, settings: Settings, name: str) -> list[Check]:

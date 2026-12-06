@@ -194,6 +194,7 @@ void profile_thread(double start)
     const long self = (long)syscall(SYS_gettid);
     struct Thread { std::string name; unsigned samples = 0; std::map<std::vector<unsigned>, unsigned> chains; };
     std::map<long, Thread> threads;
+    std::map<long, int> silent;  // threads that did not answer: host threads that block the signal, or no guest code
     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(4);
     while (std::chrono::steady_clock::now() < until) {
         DIR* dir = opendir("/proc/self/task");
@@ -201,7 +202,7 @@ void profile_thread(double start)
             return;
         while (dirent* entry = readdir(dir)) {
             const long tid = std::strtol(entry->d_name, nullptr, 10);
-            if (tid <= 0 || tid == self)
+            if (tid <= 0 || tid == self || silent[tid] >= 3)
                 continue;
             g_prof_ready.store(0, std::memory_order_relaxed);
             if (syscall(SYS_tgkill, pid, tid, sig) != 0)
@@ -209,8 +210,11 @@ void profile_thread(double start)
             int ready = 0;
             for (int spin = 0; spin < 200 && !(ready = g_prof_ready.load(std::memory_order_acquire)); ++spin)
                 std::this_thread::sleep_for(std::chrono::microseconds(10));
-            if (ready <= 1)
-                continue;  // no guest frames on this thread, or it did not answer in time
+            if (ready <= 1) {
+                ++silent[tid];  // no guest frames on this thread, or it did not answer in time
+                continue;
+            }
+            silent[tid] = 0;
             Thread& t = threads[tid];
             if (t.name.empty()) {
                 char path[64], name[32] = "?";
@@ -303,9 +307,39 @@ void probe_quad(const char* name, uint32_t io_offset, bool half_colour)
     }
 }
 
+/* Guest memory as hex, 32 bytes a line: the WWS job manager's shared block (the policy module reads it every
+ * pass; a job queued by the game shows there) and any range in DIVINEBLADE_PROBE_DUMP=<hex addr>:<size>,... */
+void probe_dump(const char* tag)
+{
+    std::vector<std::pair<uint32_t, uint32_t>> ranges = {{0x10339300u, 0x100u}};
+    if (const char* e = std::getenv("DIVINEBLADE_PROBE_DUMP")) {
+        for (const char* p = e; *p;) {
+            char* end;
+            const uint32_t addr = (uint32_t)std::strtoul(p, &end, 16);
+            uint32_t size = 0x40;
+            if (*end == ':')
+                size = (uint32_t)std::strtoul(end + 1, &end, 0);
+            if (addr && size)
+                ranges.emplace_back(addr, std::min<uint32_t>(size, 0x1000));
+            p = *end ? end + 1 : end;
+        }
+    }
+    for (auto [addr, size] : ranges) {
+        for (uint32_t o = 0; o < size; o += 32) {
+            char line[160];
+            int n = std::snprintf(line, sizeof line, "[probe] %s %08X:", tag, addr + o);
+            for (uint32_t i = o; i < o + 32 && i < size; i += 4)
+                n += std::snprintf(line + n, sizeof line - n, " %02X%02X%02X%02X", vm_base[addr + i],
+                                   vm_base[addr + i + 1], vm_base[addr + i + 2], vm_base[addr + i + 3]);
+            std::fprintf(stderr, "%s\n", line);
+        }
+    }
+}
+
 void probe_thread(double seconds)
 {
     std::this_thread::sleep_for(std::chrono::duration<double>(seconds));
+    probe_dump("dump@t");
     std::fprintf(stderr, "[probe] after %.0f s, local memory at 0x%08X\n", seconds, vm_rsx_local_base());
     static const Region regions[] = {
         {"texture dxt5 0x1DC3700", true, 0x1DC3700, 1280 * 720},
@@ -323,6 +357,8 @@ void probe_thread(double seconds)
         std::snprintf(name, sizeof name, "quad2@%07X", base + 0x100);
         probe_quad(name, base + 0x100, false);
     }
+    std::this_thread::sleep_for(std::chrono::seconds(5));
+    probe_dump("dump@t+5s");
 }
 
 /* One banner line, first in every log, so a diagnostic bundle always says
