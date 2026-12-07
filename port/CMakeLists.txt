@@ -104,24 +104,6 @@ set(SPU_SOURCES "")
 if(DIVINEBLADE_SPU)
     file(GLOB _spu CONFIGURE_DEPENDS "${SPU_DIR}/*/spu_recomp.c")
     if(_spu)
-        # Reuse the local policy lift; compile a build-directory overlay of
-        # only this one image. Its local header remains in the original dir.
-        set(_hs_policy "${SPU_DIR}/jobmanager_policy/spu_recomp.c")
-        if(EXISTS "${_hs_policy}")
-            find_package(Python3 COMPONENTS Interpreter REQUIRED)
-            set(_hs_policy_copy "${CMAKE_BINARY_DIR}/hs_policy/spu_recomp.c")
-            execute_process(
-                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/hs_wws_trace_overlay.py"
-                        "${_hs_policy}" "${_hs_policy_copy}"
-                RESULT_VARIABLE _hs_policy_rc)
-            if(NOT _hs_policy_rc EQUAL 0)
-                message(FATAL_ERROR "HS policy trace overlay generation failed")
-            endif()
-            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-                "${_hs_policy}" "${CMAKE_CURRENT_SOURCE_DIR}/hs_wws_trace_overlay.py")
-            list(REMOVE_ITEM _spu "${_hs_policy}")
-            list(APPEND _spu "${_hs_policy_copy}")
-        endif()
         list(APPEND SPU_SOURCES ${_spu} "${PS3RECOMP_DIR}/runtime/spu/spu_dispatch_mt.c")
         if(EXISTS "${SPU_DIR}/spu_workloads.c")
             list(APPEND SPU_SOURCES "${SPU_DIR}/spu_workloads.c")
@@ -132,10 +114,6 @@ if(DIVINEBLADE_SPU)
             INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu"
             COMPILE_DEFINITIONS SPU_USE_DISPATCH_MT
             COMPILE_OPTIONS "-O2;-w")
-        if(DEFINED _hs_policy_copy)
-            set_property(SOURCE "${_hs_policy_copy}" APPEND PROPERTY
-                INCLUDE_DIRECTORIES "${SPU_DIR}/jobmanager_policy")
-        endif()
     else()
         message(STATUS "DivineBlade: no SPU lift in ${SPU_DIR}")
     endif()

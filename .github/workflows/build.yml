@@ -79,9 +79,6 @@ jobs:
           path: ps3recomp
           persist-credentials: false
 
-      - name: HS policy trace overlay tests
-        run: python3 port/hs_wws_trace_overlay.py --self-test
-
       - name: SPU interpreter opcode regression tests
         run: |
           python3 port/hs_spu_overlay.py ps3recomp "$RUNNER_TEMP/hs-spu-test"
